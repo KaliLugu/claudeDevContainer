@@ -5,9 +5,9 @@ FROM debian:bookworm-slim
 # reconstruite au lancement suivant. Empreintes de mise : SHASUMS256.txt de
 # la release, https://github.com/jdx/mise/releases
 ARG CLAUDE_VERSION=2.1.332
-ARG MISE_VERSION=v2026.11.14
-ARG MISE_SHA256_AMD64=6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
-ARG MISE_SHA256_ARM64=7bd3b2d5ffff077a7662ba186c09600e5b40c1eee9df0c264ed67642ce0a8698
+ARG MISE_VERSION=v2026.11.16
+ARG MISE_SHA256_AMD64=06f901c1f85ba68e2d91f395e0484007caa03cc9306995a5bf6e207efea8242c
+ARG MISE_SHA256_ARM64=cb484b78fe80fcb6af23eb622659e883ceed2767d30181e677ae43a3247d5586
 
 # Outils de base utiles à Claude Code (git, recherche, réseau)
 RUN apt-get update && apt-get install -y --no-install-recommends \
