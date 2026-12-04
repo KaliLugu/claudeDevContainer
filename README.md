@@ -38,6 +38,7 @@ claude-docker --continue     # les arguments sont passés à claude
 claude-docker --rebuild      # reconstruit l'image sans cache (paquets Debian à jour)
                              # (l'image est aussi reconstruite seule quand le dockerfile change)
 claude-docker --no-sudo      # session sans sudo ni privilèges (voir Outils)
+claude-docker --docker       # Docker et Compose de l'hôte, réseau de l'hôte (voir Docker de l'hôte)
 claude-docker --clean        # supprime les images de paquets de projet (voir Outils)
 echo "résume ce repo" | claude-docker -p    # l'entrée par pipe est transmise
 ```
@@ -87,13 +88,14 @@ fonctionnent) : pour tout avoir, utilise WSL2 avec le script bash.
 | Clé SSH | `ssh/` monté en lecture seule comme `~/.ssh` s'il contient une clé (`setup-ssh-key.sh`) |
 | Repos d'agents | ceux de `CLAUDE_AGENTS_REPOS` donnés par un chemin local, montés au même chemin |
 | Secrets | `.env` du repo passé via `--env-file` |
+| Docker de l'hôte | avec `--docker` seulement : socket Docker monté, réseau de l'hôte (voir plus bas) |
 
 ### Ce que le conteneur protège, et ce qu'il ne protège pas
 
 Pendant la session, Claude ne voit que le dossier courant (et les repos
 d'agents montés) : il ne peut ni lire ni modifier le reste de la machine.
 
-Trois limites à connaître :
+Quatre limites à connaître :
 
 - **Le projet est monté en écriture, `.git` compris.** Ce que Claude y écrit
   s'exécutera sur ta machine si tu le lances : un hook git, un script de
@@ -107,9 +109,13 @@ Trois limites à connaître :
   tes projets : ce qu'une session y dépose est vu par les suivantes.
   `CLAUDE_DOCKER_CONFIG_VOLUME` et `CLAUDE_DOCKER_TOOLS_VOLUME` permettent
   d'en utiliser d'autres pour un projet sensible.
+- **`--docker` lève l'isolement.** Avec le socket Docker de l'hôte, Claude
+  peut atteindre toute la machine (voir Docker de l'hôte). Sans cette option,
+  le conteneur n'a aucun accès à Docker.
 
 Variables optionnelles : `CLAUDE_DOCKER_IMAGE`, `CLAUDE_DOCKER_CONFIG_VOLUME`,
-`CLAUDE_DOCKER_TOOLS_VOLUME`, `CLAUDE_DOCKER_ENV_FILE` (un autre fichier que
+`CLAUDE_DOCKER_TOOLS_VOLUME`, `CLAUDE_DOCKER_HOST_DOCKER` et `CLAUDE_DOCKER_SOCKET`
+(voir Docker de l'hôte), `CLAUDE_DOCKER_ENV_FILE` (un autre fichier que
 `.env`).
 
 Au lancement, le script signale sur le terminal les réglages de `.env` qu'il
@@ -176,6 +182,41 @@ toutes : celle du projet est reconstruite à son prochain lancement.
 Sous Windows natif, `.claude-docker/packages` et `--clean` ne sont pas pris
 en charge.
 
+
+## Docker de l'hôte
+
+L'image contient le client `docker`, Compose v2 (`docker compose`) et Buildx,
+sans démon. Avec `claude-docker --docker` (ou `CLAUDE_DOCKER_HOST_DOCKER=1`
+dans `.env` ou l'environnement), Claude s'en sert pour piloter le Docker de
+ta machine :
+
+| Élément | Détail |
+|---|---|
+| Socket | `/var/run/docker.sock` de l'hôte monté au même endroit ; `dev` est ajouté au groupe qui le possède. `CLAUDE_DOCKER_SOCKET` (variable de l'hôte) en désigne un autre, par exemple celui de Docker rootless (`$XDG_RUNTIME_DIR/docker.sock`) |
+| Réseau | `--network host` : `localhost` dans le conteneur est celui de l'hôte, Claude joint donc les ports publiés par `docker compose up` comme toi |
+| Chemins | le projet est monté **au même chemin** que sur l'hôte : un montage `./data:/data` d'un `compose.yaml` du projet désigne bien le dossier du projet |
+
+À savoir :
+
+- **C'est l'équivalent d'un accès root à ta machine.** Le démon Docker obéit
+  à qui tient le socket : Claude peut lancer un conteneur qui monte `/`, lire
+  tes fichiers hors du projet, ta clé SSH personnelle, et contourner le
+  contrôle des push et `--no-sudo`. N'active `--docker` que pour une session
+  que tu surveilles, sur un projet de confiance.
+- Seul le chemin du projet est identique des deux côtés. Un montage d'un
+  chemin propre au conteneur (`~/.claude`, `/tmp`…) désigne le dossier
+  homonyme **de l'hôte**.
+- Le réseau de l'hôte s'applique au conteneur de Claude : un serveur qu'il
+  lance (port 3000…) occupe le port de ta machine.
+- **Docker Desktop (macOS, Windows)** : le socket est trouvé tout seul. Le
+  réseau de l'hôte demande Docker Desktop 4.34 ou plus récent et l'option
+  *Settings → Resources → Network → Enable host networking* ; sans elle,
+  `localhost` désigne la machine virtuelle de Docker Desktop.
+- Sous Windows natif, le projet est vu en `/c/…` dans le conteneur : les
+  montages relatifs de `docker compose` peuvent ne pas pointer au bon
+  endroit. Utilise WSL2 avec le script bash.
+- Si le socket est introuvable, le script le signale et lance la session
+  sans Docker.
 
 ## Clé SSH dédiée à Claude
 

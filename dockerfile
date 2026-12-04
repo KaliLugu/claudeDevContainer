@@ -24,6 +24,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
+# Client Docker, Compose v2 et Buildx (dépôt officiel Docker), sans démon :
+# ils parlent au Docker de l'hôte quand claude-docker --docker monte son socket
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && . /etc/os-release \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
+        > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        docker-ce-cli \
+        docker-compose-plugin \
+        docker-buildx-plugin \
+    && rm -rf /var/lib/apt/lists/*
+
 # /usr/bin/git devient un relais vers l'enveloppe de contrôle des push
 # (config/managed/bin/git) quand elle est montée. Le vrai git reste dans
 # /usr/lib/git-core ; le détournement dpkg survit à une mise à jour du paquet.
