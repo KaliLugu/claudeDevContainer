@@ -58,6 +58,29 @@ pinned() { sed -n "s/^ARG $1=v\{0,1\}//p" "$ROOT/dockerfile"; }
 ok "Claude Code à la version fixée" out_has "$(pinned CLAUDE_VERSION) " in_image "$IMG" claude --version
 ok "mise à la version fixée" out_has "$(pinned MISE_VERSION) " in_image "$IMG" mise --version
 
+ok "client docker, compose et buildx présents" in_image "$IMG" sh -c 'docker --version && docker compose version && docker buildx version'
+
+# --docker : le conteneur pilote le Docker de l'hôte, au même chemin
+ok "--docker accepté avant les arguments de claude" out_has "Claude Code" launch --docker --version
+sock_gid="$(docker run --rm --entrypoint stat -v /var/run/docker.sock:/var/run/docker.sock "$IMG" -c %g /var/run/docker.sock)"
+DOCKER_ARGS="-v /var/run/docker.sock:/var/run/docker.sock --group-add $sock_gid --network host"
+# shellcheck disable=SC2086
+ok "--docker : dev joint le démon de l'hôte" in_image $DOCKER_ARGS "$IMG" docker info
+no "sans --docker : pas de démon" in_image "$IMG" docker info
+printf 'services:
+  t:
+    image: %s
+    volumes: ["./:/p"]
+    command: cat /p/marque
+' "$IMG" > "$TMP/proj/compose.yaml"
+echo "même chemin" > "$TMP/proj/marque"
+# shellcheck disable=SC2086
+ok "--docker : compose monte le projet par son chemin d'hôte" out_has "même chemin" \
+    in_image $DOCKER_ARGS -v "$TMP/proj:$TMP/proj" -w "$TMP/proj" "$IMG" sh -c 'docker compose run --rm t && docker compose down'
+rm "$TMP/proj/compose.yaml" "$TMP/proj/marque"
+ok "--docker : socket choisi absent signalé" out_has "socket Docker introuvable" \
+    env CLAUDE_DOCKER_SOCKET=/nulle/part.sock bash -c "cd '$TMP/proj' && bash '$ROOT/bin/claude-docker' --docker --version"
+
 MANAGED="-v $ROOT/config/managed:/etc/claude-code:ro"
 # shellcheck disable=SC2086
 no "/etc/claude-code non modifiable, même avec sudo" in_image $CAPS $MANAGED "$IMG" sudo touch /etc/claude-code/x

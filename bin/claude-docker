@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lance Claude Code dans le conteneur, avec le dossier courant comme projet.
-# Usage : claude-docker [--rebuild] [--no-sudo] [arguments passés à claude...]
+# Usage : claude-docker [--rebuild] [--no-sudo] [--docker] [arguments passés à claude...]
 #         claude-docker --clean
 set -euo pipefail
 
@@ -14,6 +14,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --rebuild) REBUILD=1 ;;
         --no-sudo) NO_SUDO=1 ;;
+        --docker) HOST_DOCKER=1 ;;
         --clean) CLEAN=1 ;;
         *) break ;;
     esac
@@ -180,6 +181,38 @@ else
         [[ "$entry" =~ ^[^:]+:.+$ ]] ||
             warn "CLAUDE_PUSH_ALLOW : entrée ignorée, attendu repo:branche : '$entry'"
     done
+fi
+
+# Docker de l'hôte (--docker ou CLAUDE_DOCKER_HOST_DOCKER=1, dans l'environnement
+# ou dans .env) : socket monté, réseau de l'hôte. Le projet étant au même
+# chemin, les montages relatifs de docker compose désignent les bons dossiers.
+if [[ -z "${HOST_DOCKER:-}" && -n "${CLAUDE_DOCKER_HOST_DOCKER:-}" && "$CLAUDE_DOCKER_HOST_DOCKER" != 0 ]]; then
+    HOST_DOCKER=1
+fi
+if [[ -z "${HOST_DOCKER:-}" && -f "$ENV_FILE" ]]; then
+    case "$(env_value CLAUDE_DOCKER_HOST_DOCKER)" in ""|0) ;; *) HOST_DOCKER=1 ;; esac
+fi
+if [[ -n "${HOST_DOCKER:-}" ]]; then
+    # Chemin du socket vu par le démon (Docker Desktop : toujours celui-ci)
+    SOCKET="${CLAUDE_DOCKER_SOCKET:-/var/run/docker.sock}"
+    # Groupe propriétaire du socket tel que le conteneur le voit (diffère de
+    # l'hôte sous Docker Desktop) : dev y est ajouté pour pouvoir l'utiliser.
+    # Un chemin choisi doit exister : docker créerait sinon un dossier à sa place
+    sock_gid=""
+    [[ -z "${CLAUDE_DOCKER_SOCKET:-}" || -S "$SOCKET" ]] &&
+        sock_gid="$(docker run --rm --entrypoint stat -v "$SOCKET:/var/run/docker.sock" \
+        "$RUN_IMAGE" -c %F:%g /var/run/docker.sock 2>/dev/null || true)"
+    if [[ ! "$sock_gid" =~ ^socket:[0-9]+$ ]]; then
+        warn "--docker : socket Docker introuvable ($SOCKET), lancement sans"
+        args+=(-e CLAUDE_DOCKER_HOST_DOCKER=)
+    else
+        args+=(
+            -v "$SOCKET:/var/run/docker.sock"
+            --group-add "${sock_gid#socket:}"
+            --network host
+            -e CLAUDE_DOCKER_HOST_DOCKER=1
+        )
+    fi
 fi
 
 exec docker run "${args[@]}" "$RUN_IMAGE" bash /etc/claude-code/start.sh "$@"

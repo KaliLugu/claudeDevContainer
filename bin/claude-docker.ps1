@@ -1,6 +1,6 @@
 # Lance Claude Code dans le conteneur, avec le dossier courant comme projet.
 # Équivalent PowerShell (Windows + Docker Desktop) de bin/claude-docker.
-# Usage : claude-docker.ps1 [--rebuild] [--no-sudo] [arguments passés à claude...]
+# Usage : claude-docker.ps1 [--rebuild] [--no-sudo] [--docker] [arguments passés à claude...]
 $ErrorActionPreference = 'Stop'
 
 $RepoDir      = Split-Path -Parent $PSScriptRoot
@@ -12,8 +12,13 @@ $ProjectDir   = (Get-Location).ProviderPath
 $claudeArgs = @($args)
 $rebuild = $false
 $noSudo = $false
-while ($claudeArgs.Count -gt 0 -and $claudeArgs[0] -in '--rebuild', '--no-sudo') {
-    if ($claudeArgs[0] -eq '--rebuild') { $rebuild = $true } else { $noSudo = $true }
+$hostDocker = [bool]$env:CLAUDE_DOCKER_HOST_DOCKER -and $env:CLAUDE_DOCKER_HOST_DOCKER -ne '0'
+while ($claudeArgs.Count -gt 0 -and $claudeArgs[0] -in '--rebuild', '--no-sudo', '--docker') {
+    switch ($claudeArgs[0]) {
+        '--rebuild' { $rebuild = $true }
+        '--no-sudo' { $noSudo = $true }
+        '--docker'  { $hostDocker = $true }
+    }
     $claudeArgs = @($claudeArgs | Select-Object -Skip 1)
 }
 
@@ -77,6 +82,26 @@ if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
 $envFile = Join-Path $RepoDir '.env'
 if (Test-Path $envFile) {
     $dockerArgs += @('--env-file', $envFile)
+}
+
+# Docker de l'hôte (--docker ou CLAUDE_DOCKER_HOST_DOCKER=1) : socket de
+# Docker Desktop monté, réseau de l'hôte, dev ajouté au groupe du socket.
+if (-not $hostDocker -and (Test-Path $envFile)) {
+    $line = Select-String -Path $envFile -Pattern '^CLAUDE_DOCKER_HOST_DOCKER=(.*)$' | Select-Object -Last 1
+    if ($line) { $v = $line.Matches[0].Groups[1].Value.Trim(); $hostDocker = $v -ne '' -and $v -ne '0' }
+}
+if ($hostDocker) {
+    $sockGid = & {
+        $ErrorActionPreference = 'SilentlyContinue'
+        docker run --rm --entrypoint stat -v /var/run/docker.sock:/var/run/docker.sock $Image -c '%F:%g' /var/run/docker.sock 2>$null
+    }
+    if ($sockGid -match '^socket:(\d+)$') {
+        $dockerArgs += @('-v', '/var/run/docker.sock:/var/run/docker.sock',
+            '--group-add', $Matches[1], '--network', 'host', '-e', 'CLAUDE_DOCKER_HOST_DOCKER=1')
+    } else {
+        Write-Warning 'claude-docker: --docker : socket Docker introuvable, lancement sans'
+        $dockerArgs += @('-e', 'CLAUDE_DOCKER_HOST_DOCKER=')
+    }
 }
 
 docker @dockerArgs $Image bash /etc/claude-code/start.sh @claudeArgs

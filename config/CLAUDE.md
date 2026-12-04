@@ -188,6 +188,18 @@ L'image est minimale. Quand un outil manque :
   ligne) et signale-le en une ligne.
 - Si `CLAUDE_DOCKER_NO_SUDO` est définie, `sudo` est indisponible : ajoute le
   paquet à `.claude-docker/packages` et demande à l'utilisateur de relancer.
+- **Docker** : `docker`, `docker compose` et `docker buildx` sont installés,
+  mais ne marchent que si `CLAUDE_DOCKER_HOST_DOCKER` est définie (lancement
+  avec `claude-docker --docker`). Sinon, dis à l'utilisateur de relancer
+  avec cette option. Quand elle est active :
+  - c'est le Docker de l'hôte : ne supprime ni n'arrête aucun conteneur,
+    image ou volume que tu n'as pas créé dans la session sans accord ;
+  - tu es sur le réseau de l'hôte : les ports publiés se joignent sur
+    `localhost`, et un serveur que tu lances occupe le port de l'hôte ;
+  - les chemins de montage sont lus sur l'hôte : seul le dossier de
+    lancement y a le même chemin. Ne monte rien d'autre (`~`, `/tmp`…) ;
+  - n'utilise pas Docker pour contourner une règle (push, sudo, fichiers
+    hors du projet).
 
 ## Git : push
 

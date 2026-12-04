@@ -4,6 +4,21 @@ Ce qui change pour ceux qui utilisent claude-docker, du plus récent au plus
 ancien. Les changements de comportement, ceux qui demandent une action ou
 peuvent surprendre après un `git pull`, sont en tête de chaque entrée.
 
+## 2026-12-04
+
+### Changements de comportement
+
+- **Image** : contient maintenant le client Docker, Compose v2 et Buildx.
+  L'image est reconstruite d'elle-même au premier lancement.
+
+### Nouveautés
+
+- **`claude-docker --docker`** (ou `CLAUDE_DOCKER_HOST_DOCKER=1` dans
+  `.env`) : monte le socket Docker de l'hôte et lance le conteneur sur le
+  réseau de l'hôte, pour que Claude puisse utiliser `docker` et
+  `docker compose` sur le projet. Équivaut à un accès root à ta machine :
+  lis « Docker de l'hôte » dans le README avant de l'activer.
+
 ## 2026-11-27
 
 ### Changements de comportement
