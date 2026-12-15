@@ -4,10 +4,10 @@ FROM debian:bookworm-slim
 # Versions installées. Pour mettre à jour : change-les ici, l'image est
 # reconstruite au lancement suivant. Empreintes de mise : SHASUMS256.txt de
 # la release, https://github.com/jdx/mise/releases
-ARG CLAUDE_VERSION=2.1.332
-ARG MISE_VERSION=v2026.11.14
-ARG MISE_SHA256_AMD64=6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
-ARG MISE_SHA256_ARM64=7bd3b2d5ffff077a7662ba186c09600e5b40c1eee9df0c264ed67642ce0a8698
+ARG CLAUDE_VERSION=2.1.347
+ARG MISE_VERSION=v2026.12.8
+ARG MISE_SHA256_AMD64=c2857f0ac537563ddd883127d8f7f8278d9cce7bf3705559eb4bf19ff7116b1d
+ARG MISE_SHA256_ARM64=75b611916d658173af128abce62c8b9ed1614e1e902d65b036098db0366f6b8b
 
 # Outils de base utiles à Claude Code (git, recherche, réseau)
 RUN apt-get update && apt-get install -y --no-install-recommends \
