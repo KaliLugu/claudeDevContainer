@@ -1,9 +1,9 @@
-# Demande automatiquement une review sur les PR qui touchent aux dépendances :
-# celles de Dependabot (actions GitHub) et celles du workflow de mise à jour
-# des versions (Claude Code, mise).
+# Automatically requests a review on PRs that touch dependencies: those from
+# Dependabot (GitHub actions) and those from the version update workflow
+# (Claude Code, mise).
 
-# Actions GitHub, workflows et configuration de Dependabot
+# GitHub actions, workflows and Dependabot configuration
 /.github/    @KaliLugu
 
-# Versions fixées de l'image
+# Pinned image versions
 /dockerfile  @KaliLugu

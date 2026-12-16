@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Lance Claude Code dans le conteneur, avec le dossier courant comme projet.
-# Usage : claude-docker [--rebuild] [--no-sudo] [--docker] [--gpu[=all|dri|0,1]] [arguments passés à claude...]
-#         claude-docker --clean
+# Runs Claude Code in the container, with the current folder as the project.
+# Usage: claude-docker [--rebuild] [--no-sudo] [--docker] [--gpu[=all|dri|0,1]] [arguments passed to claude...]
+#        claude-docker --clean
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -9,6 +9,50 @@ IMAGE="${CLAUDE_DOCKER_IMAGE:-claude-code}"
 CONFIG_VOLUME="${CLAUDE_DOCKER_CONFIG_VOLUME:-claude-config}"
 TOOLS_VOLUME="${CLAUDE_DOCKER_TOOLS_VOLUME:-claude-tools}"
 PROJECT_DIR="$(pwd)"
+ENV_FILE="${CLAUDE_DOCKER_ENV_FILE:-$REPO_DIR/.env}"
+
+# Update of this repo: at most once a day, in an interactive terminal, if the
+# upstream branch has new commits on the remote, offers a `git pull --ff-only`
+# then restarts with the new version. "Don't ask again" is written to
+# UPDATE_STATE; CLAUDE_DOCKER_UPDATE_CHECK=0 (environment or .env) also
+# disables it.
+UPDATE_STATE="$REPO_DIR/.update-check"
+update_check() {
+    local state now behind upstream answer setting="${CLAUDE_DOCKER_UPDATE_CHECK:-}"
+    [[ -z "$setting" && -f "$ENV_FILE" ]] &&
+        setting="$(grep -E '^CLAUDE_DOCKER_UPDATE_CHECK=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+    [[ "$setting" == 0 ]] && return
+    [[ -t 0 && -t 1 && -e "$REPO_DIR/.git" ]] && command -v git >/dev/null || return
+    state="$(cat "$UPDATE_STATE" 2>/dev/null || true)"
+    [[ "$state" == never ]] && return
+    now="$(date +%s)"
+    [[ "$state" =~ ^[0-9]+$ ]] && (( now - state < 86400 )) && return
+    echo "$now" > "$UPDATE_STATE" 2>/dev/null || return
+    upstream="$(git -C "$REPO_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || return
+    # Without waiting for input (key passphrase, credentials) or a slow network
+    GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=5" \
+        git -C "$REPO_DIR" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 \
+        fetch --quiet "${upstream%%/*}" >/dev/null 2>&1 || return
+    behind="$(git -C "$REPO_DIR" rev-list --count 'HEAD..@{u}' 2>/dev/null)" || return
+    [[ "$behind" -gt 0 ]] || return
+    echo "claude-docker: an update is available ($behind new commit(s) on $upstream)."
+    read -r -p "Update now? [y]es / [n]o / [d]on't ask again: " answer || return
+    case "$answer" in
+        y|Y|yes|Yes)
+            if git -C "$REPO_DIR" pull --ff-only --quiet; then
+                echo "claude-docker: updated. See CHANGELOG.md for what changed."
+                CLAUDE_DOCKER_UPDATE_CHECK=0 exec bash "$REPO_DIR/bin/claude-docker" "$@"
+            fi
+            echo "claude-docker: update failed (local changes or diverged branch?)," \
+                "continuing with the current version. Run 'git pull' in $REPO_DIR." >&2
+            ;;
+        d|D)
+            echo never > "$UPDATE_STATE"
+            echo "claude-docker: update check disabled. Delete $UPDATE_STATE to enable it again."
+            ;;
+    esac
+}
+update_check "$@" || true
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -23,24 +67,24 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-# --clean : supprime les images dérivées des paquets de projet, qui
-# s'accumulent quand les listes changent. Elles sont reconstruites à la demande.
+# --clean: removes the images derived from project packages, which pile up
+# when the lists change. They are rebuilt on demand.
 if [[ -n "${CLEAN:-}" ]]; then
     removed=0
     for img in $(docker images --format '{{.Repository}}:{{.Tag}}' "${IMAGE%%:*}-pkg"); do
         if docker image rm "$img" >/dev/null 2>&1; then
             removed=$((removed + 1))
         else
-            echo "claude-docker: $img est utilisée par un conteneur, conservée" >&2
+            echo "claude-docker: $img is used by a container, kept" >&2
         fi
     done
-    echo "claude-docker: $removed image(s) de paquets supprimée(s)"
+    echo "claude-docker: $removed package image(s) removed"
     exit 0
 fi
 
-# Construit l'image si absente, si le dockerfile a changé ou si --rebuild,
-# avec l'UID/GID de l'hôte pour que les fichiers créés t'appartiennent.
-# CLAUDE_DOCKER_CLAUDE_VERSION remplace la version fixée dans le dockerfile
+# Builds the image if missing, if the dockerfile changed or with --rebuild,
+# with the host UID/GID so that created files belong to you.
+# CLAUDE_DOCKER_CLAUDE_VERSION overrides the version pinned in the dockerfile
 CLAUDE_VERSION="${CLAUDE_DOCKER_CLAUDE_VERSION:-}"
 DOCKERFILE_SUM="$( (cat "$REPO_DIR/dockerfile"; echo "$CLAUDE_VERSION") | cksum | cut -d' ' -f1)"
 built_sum="$(docker image inspect -f '{{index .Config.Labels "claude-docker.dockerfile"}}' "$IMAGE" 2>/dev/null || true)"
@@ -56,15 +100,15 @@ if [[ -n "${REBUILD:-}" || "$built_sum" != "$DOCKERFILE_SUM" ]]; then
         "$REPO_DIR"
 fi
 
-# Paquets apt du projet (.claude-docker/packages, un par ligne) : installés
-# dans une image dérivée, en cache tant que la liste ne change pas.
+# Project apt packages (.claude-docker/packages, one per line): installed in
+# a derived image, cached as long as the list does not change.
 RUN_IMAGE="$IMAGE"
 PKG_FILE="$PROJECT_DIR/.claude-docker/packages"
 if [[ -f "$PKG_FILE" ]]; then
     pkgs="$(sed 's/#.*//' "$PKG_FILE" | tr -s ' \t\r\n' ' ' | sed 's/^ //; s/ $//')"
     for p in $pkgs; do
         if [[ ! "$p" =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]]; then
-            echo "claude-docker: nom de paquet invalide dans $PKG_FILE : $p" >&2
+            echo "claude-docker: invalid package name in $PKG_FILE: $p" >&2
             exit 1
         fi
     done
@@ -72,7 +116,7 @@ if [[ -f "$PKG_FILE" ]]; then
         base_id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
         RUN_IMAGE="${IMAGE%%:*}-pkg:$(printf '%s %s' "$base_id" "$pkgs" | cksum | cut -d' ' -f1)"
         if ! docker image inspect "$RUN_IMAGE" >/dev/null 2>&1; then
-            echo "claude-docker: installation des paquets du projet : $pkgs" >&2
+            echo "claude-docker: installing the project packages: $pkgs" >&2
             docker build -t "$RUN_IMAGE" - <<DOCKERFILE
 FROM $IMAGE
 USER root
@@ -88,11 +132,11 @@ args=(
     --name "claude-$(basename "$PROJECT_DIR" | tr -c 'a-zA-Z0-9_.-' '-')-$$"
     -v "$CONFIG_VOLUME:/home/dev/.claude"
     -v "$TOOLS_VOLUME:/home/dev/.local/share/mise"
-    # Règles globales versionnées dans ce repo (lecture seule)
+    # Global rules versioned in this repo (read-only)
     -v "$REPO_DIR/config/CLAUDE.md:/home/dev/.claude/CLAUDE.md:ro"
-    # Réglages imposés et hooks (contrôle des push), non modifiables par Claude
+    # Enforced settings and hooks (push control), not modifiable by Claude
     -v "$REPO_DIR/config/managed:/etc/claude-code:ro"
-    # Même chemin que sur l'hôte : l'historique Claude reste distinct par projet
+    # Same path as on the host: Claude history stays separate per project
     -v "$PROJECT_DIR:$PROJECT_DIR"
     -w "$PROJECT_DIR"
     --cap-drop ALL
@@ -102,44 +146,43 @@ args=(
 if [[ -n "${NO_SUDO:-}" ]]; then
     args+=(--security-opt no-new-privileges -e CLAUDE_DOCKER_NO_SUDO=1)
 else
-    # Seulement ce qu'il faut à sudo et apt
+    # Only what sudo and apt need
     for cap in CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID KILL AUDIT_WRITE NET_BIND_SERVICE; do
         args+=(--cap-add "$cap")
     done
 fi
 
-# Clé SSH dédiée à Claude (créée par setup-ssh-key.sh), si présente
+# SSH key dedicated to Claude (created by setup-ssh-key.sh), if present
 if [[ -f "$REPO_DIR/ssh/id_ed25519" ]]; then
     args+=(-v "$REPO_DIR/ssh:/home/dev/.ssh:ro")
 fi
 
-# Pseudo-terminal seulement si on est dans un terminal
+# Pseudo-terminal only when running in a terminal
 args+=(-i)
 if [[ -t 0 && -t 1 ]]; then
     args+=(-t)
 fi
 
-# Réglages (.env du repo) : passés au conteneur, et vérifiés ici pour qu'une
-# faute de frappe ne soit pas ignorée en silence.
-ENV_FILE="${CLAUDE_DOCKER_ENV_FILE:-$REPO_DIR/.env}"
+# Settings (.env of the repo): passed to the container, and checked here so
+# that a typo is not silently ignored.
 warn() { echo "claude-docker: $*" >&2; }
 env_value() { grep -E "^$1=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true; }
 
 if [[ ! -f "$ENV_FILE" ]]; then
-    warn "pas de fichier $ENV_FILE : Claude demandera une connexion (cp .env.template .env)"
+    warn "no $ENV_FILE file: Claude will ask you to log in (cp .env.template .env)"
 else
     args+=(--env-file "$ENV_FILE")
 
     [[ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]] ||
-        warn "CLAUDE_CODE_OAUTH_TOKEN est vide dans $ENV_FILE : Claude demandera une connexion"
+        warn "CLAUDE_CODE_OAUTH_TOKEN is empty in $ENV_FILE: Claude will ask you to log in"
     for key in CLAUDE_CODE_OAUTH_TOKEN CLAUDE_AGENTS_REPOS CLAUDE_AGENTS_PUSH CLAUDE_PUSH_ALLOW; do
         case "$(env_value "$key")" in
-            *\"*|*\'*|*" "*) warn "$key contient des guillemets ou des espaces : docker les transmet tels quels, retire-les" ;;
+            *\"*|*\'*|*" "*) warn "$key contains quotes or spaces: docker passes them as is, remove them" ;;
         esac
     done
 
-    # Repos d'agents donnés par un chemin local (relatif à ce repo ou absolu) :
-    # monte chaque dossier au même chemin et passe la liste en chemins absolus.
+    # Agent repos given by a local path (relative to this repo or absolute):
+    # mounts each folder at the same path and passes the list as absolute paths.
     agents_repos="$(env_value CLAUDE_AGENTS_REPOS)"
     known=","
     if [[ -n "$agents_repos" ]]; then
@@ -149,7 +192,7 @@ else
             name="${entry%%=*}"
             src="${entry#*=}"
             if [[ "$entry" != *=* || -z "$src" || ! "$name" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-                warn "CLAUDE_AGENTS_REPOS : entrée ignorée, attendu nom=source : '$entry'"
+                warn "CLAUDE_AGENTS_REPOS: entry ignored, expected name=source: '$entry'"
                 continue
             fi
             case "$src" in
@@ -157,11 +200,11 @@ else
                     src="${src/#\~/$HOME}"
                     [[ "$src" == /* ]] || src="$REPO_DIR/$src"
                     if [[ ! -d "$src" ]]; then
-                        warn "repo d'agents '$name' introuvable : $src (ignoré)"
+                        warn "agent repo '$name' not found: $src (ignored)"
                         continue
                     fi
                     src="$(cd "$src" && pwd)"
-                    # Déjà visible si c'est le projet lui-même ou un de ses sous-dossiers
+                    # Already visible if it is the project itself or one of its subfolders
                     if [[ "$src" != "$PROJECT_DIR" && "$src" != "$PROJECT_DIR"/* ]]; then
                         args+=(-v "$src:$src")
                     fi
@@ -176,18 +219,18 @@ else
     IFS=, read -ra entries <<< "$(env_value CLAUDE_AGENTS_PUSH)"
     for entry in ${entries[@]+"${entries[@]}"}; do
         [[ "$known" == *",$entry,"* ]] ||
-            warn "CLAUDE_AGENTS_PUSH : '$entry' n'est pas un repo de CLAUDE_AGENTS_REPOS"
+            warn "CLAUDE_AGENTS_PUSH: '$entry' is not a repo of CLAUDE_AGENTS_REPOS"
     done
     IFS=, read -ra entries <<< "$(env_value CLAUDE_PUSH_ALLOW)"
     for entry in ${entries[@]+"${entries[@]}"}; do
         [[ "$entry" =~ ^[^:]+:.+$ ]] ||
-            warn "CLAUDE_PUSH_ALLOW : entrée ignorée, attendu repo:branche : '$entry'"
+            warn "CLAUDE_PUSH_ALLOW: entry ignored, expected repo:branch: '$entry'"
     done
 fi
 
-# Dossiers de l'hôte à monter (fichier mounts de ce repo) : une entrée par
-# ligne, source[:destination][:ro]. Destination par défaut : /mnt/<nom>.
-# Le fichier est hors du projet : Claude ne peut pas s'ajouter de montage.
+# Host folders to mount (mounts file of this repo): one entry per line,
+# source[:destination][:ro]. Default destination: /mnt/<name>.
+# The file is outside the project: Claude cannot add a mount for itself.
 MOUNTS_FILE="${CLAUDE_DOCKER_MOUNTS_FILE:-$REPO_DIR/mounts}"
 mounted=""
 if [[ -f "$MOUNTS_FILE" ]]; then
@@ -207,24 +250,24 @@ if [[ -f "$MOUNTS_FILE" ]]; then
         src="${src/#\~/$HOME}"
         [[ "$src" == /* ]] || src="$REPO_DIR/$src"
         if [[ ! -e "$src" ]]; then
-            warn "mounts : $src introuvable (ignoré)"
+            warn "mounts: $src not found (ignored)"
             continue
         fi
         [[ -d "$src" ]] && src="$(cd "$src" && pwd)"
         if [[ -z "$dst" ]]; then
             if [[ "$src" == / ]]; then
-                warn "mounts : / demande une destination explicite, ex. /:/hote (ignoré)"
+                warn "mounts: / needs an explicit destination, e.g. /:/host (ignored)"
                 continue
             fi
             dst="/mnt/$(basename "$src")"
         fi
         dst="${dst%/}"
         if [[ "$dst" != /* || "$dst" == *:* ]]; then
-            warn "mounts : destination invalide '$dst' pour $src, chemin absolu attendu (ignoré)"
+            warn "mounts: invalid destination '$dst' for $src, absolute path expected (ignored)"
             continue
         fi
         if [[ ",$mounted," == *",$dst,"* || ",$mounted," == *",$dst:ro,"* ]]; then
-            warn "mounts : $dst déjà utilisé, $src ignoré (donne-lui une destination : $src:/mnt/autre-nom)"
+            warn "mounts: $dst already used, $src ignored (give it a destination: $src:/mnt/other-name)"
             continue
         fi
         args+=(-v "$src:$dst$mode")
@@ -233,9 +276,9 @@ if [[ -f "$MOUNTS_FILE" ]]; then
 fi
 args+=(-e "CLAUDE_DOCKER_MOUNTS=$mounted")
 
-# Docker de l'hôte (--docker ou CLAUDE_DOCKER_HOST_DOCKER=1, dans l'environnement
-# ou dans .env) : socket monté, réseau de l'hôte. Le projet étant au même
-# chemin, les montages relatifs de docker compose désignent les bons dossiers.
+# Host Docker (--docker or CLAUDE_DOCKER_HOST_DOCKER=1, in the environment or
+# in .env): socket mounted, host network. Since the project is at the same
+# path, docker compose relative mounts point to the right folders.
 if [[ -z "${HOST_DOCKER:-}" && -n "${CLAUDE_DOCKER_HOST_DOCKER:-}" && "$CLAUDE_DOCKER_HOST_DOCKER" != 0 ]]; then
     HOST_DOCKER=1
 fi
@@ -243,17 +286,17 @@ if [[ -z "${HOST_DOCKER:-}" && -f "$ENV_FILE" ]]; then
     case "$(env_value CLAUDE_DOCKER_HOST_DOCKER)" in ""|0) ;; *) HOST_DOCKER=1 ;; esac
 fi
 if [[ -n "${HOST_DOCKER:-}" ]]; then
-    # Chemin du socket vu par le démon (Docker Desktop : toujours celui-ci)
+    # Socket path as seen by the daemon (Docker Desktop: always this one)
     SOCKET="${CLAUDE_DOCKER_SOCKET:-/var/run/docker.sock}"
-    # Groupe propriétaire du socket tel que le conteneur le voit (diffère de
-    # l'hôte sous Docker Desktop) : dev y est ajouté pour pouvoir l'utiliser.
-    # Un chemin choisi doit exister : docker créerait sinon un dossier à sa place
+    # Group owning the socket as the container sees it (differs from the host
+    # with Docker Desktop): dev is added to it to be able to use it.
+    # A chosen path must exist: otherwise docker would create a folder there
     sock_gid=""
     [[ -z "${CLAUDE_DOCKER_SOCKET:-}" || -S "$SOCKET" ]] &&
         sock_gid="$(docker run --rm --entrypoint stat -v "$SOCKET:/var/run/docker.sock" \
         "$RUN_IMAGE" -c %F:%g /var/run/docker.sock 2>/dev/null || true)"
     if [[ ! "$sock_gid" =~ ^socket:[0-9]+$ ]]; then
-        warn "--docker : socket Docker introuvable ($SOCKET), lancement sans"
+        warn "--docker: Docker socket not found ($SOCKET), starting without it"
         args+=(-e CLAUDE_DOCKER_HOST_DOCKER=)
     else
         args+=(
@@ -265,10 +308,10 @@ if [[ -n "${HOST_DOCKER:-}" ]]; then
     fi
 fi
 
-# GPU (--gpu ou CLAUDE_DOCKER_GPU, dans l'environnement ou dans .env) :
-#   all (ou 1)  tous les GPU NVIDIA (pilote + NVIDIA Container Toolkit sur l'hôte)
-#   0,1         ces GPU NVIDIA seulement
-#   dri         /dev/dri (et /dev/kfd) : GPU Intel ou AMD, hôte Linux
+# GPU (--gpu or CLAUDE_DOCKER_GPU, in the environment or in .env):
+#   all (or 1)  all NVIDIA GPUs (driver + NVIDIA Container Toolkit on the host)
+#   0,1         only these NVIDIA GPUs
+#   dri         /dev/dri (and /dev/kfd): Intel or AMD GPU, Linux host
 [[ -z "${GPU:-}" ]] && GPU="${CLAUDE_DOCKER_GPU:-}"
 [[ -z "$GPU" && -f "$ENV_FILE" ]] && GPU="$(env_value CLAUDE_DOCKER_GPU)"
 [[ "$GPU" == 0 ]] && GPU=""
@@ -277,11 +320,11 @@ case "$GPU" in
     "") ;;
     dri)
         if [[ ! -d /dev/dri ]]; then
-            warn "--gpu=dri : /dev/dri absent (hôte Linux avec GPU Intel ou AMD seulement), lancement sans GPU"
+            warn "--gpu=dri: /dev/dri missing (Linux host with an Intel or AMD GPU only), starting without GPU"
         else
             args+=(--device /dev/dri)
             [[ -e /dev/kfd ]] && args+=(--device /dev/kfd)
-            # dev rejoint les groupes propriétaires des périphériques (video, render)
+            # dev joins the groups owning the devices (video, render)
             for g in $(stat -c %g /dev/dri/* /dev/kfd 2>/dev/null | sort -u); do
                 args+=(--group-add "$g")
             done
@@ -295,15 +338,15 @@ case "$GPU" in
             *) [[ "$GPU" =~ ^[0-9]+(,[0-9]+)*$ ]] && gpus="\"device=$GPU\"" ;;
         esac
         if [[ -z "$gpus" ]]; then
-            warn "CLAUDE_DOCKER_GPU : valeur inconnue '$GPU' (attendu all, dri ou des numéros de GPU : 0,1), lancement sans GPU"
+            warn "CLAUDE_DOCKER_GPU: unknown value '$GPU' (expected all, dri or GPU numbers: 0,1), starting without GPU"
         elif [[ "$(uname -s)" == Darwin ]]; then
-            warn "--gpu : Docker sous macOS n'a pas accès au GPU, lancement sans GPU"
+            warn "--gpu: Docker on macOS has no access to the GPU, starting without GPU"
         elif docker run --rm --gpus "$gpus" --entrypoint true "$RUN_IMAGE" >/dev/null 2>&1; then
-            # all : calcul (CUDA, OptiX) et rendu (OpenGL, Vulkan)
+            # all: compute (CUDA, OptiX) and rendering (OpenGL, Vulkan)
             args+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=all)
             gpu_mode=nvidia
         else
-            warn "--gpu : GPU NVIDIA inaccessible (pilote NVIDIA et NVIDIA Container Toolkit installés sur l'hôte ?), lancement sans GPU"
+            warn "--gpu: NVIDIA GPU not reachable (NVIDIA driver and NVIDIA Container Toolkit installed on the host?), starting without GPU"
         fi
         ;;
 esac

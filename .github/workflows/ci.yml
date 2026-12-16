@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   lint:
-    name: Analyse statique
+    name: Static analysis
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,9 +21,9 @@ jobs:
             bash/claude-docker.bash config/managed/*.sh config/managed/hooks/*.sh \
             config/managed/bin/git scripts/*.sh \
             tests/*.sh
-      - name: managed-settings.json valide
+      - name: managed-settings.json is valid
         run: jq -e '.hooks.PreToolUse and .hooks.SessionStart' config/managed/managed-settings.json
-      - name: Syntaxe PowerShell
+      - name: PowerShell syntax
         shell: pwsh
         run: |
           $errors = $null
@@ -37,23 +37,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS : bash 3.2 et outils BSD, sans Docker
+        # macOS: bash 3.2 and BSD tools, no Docker
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Syntaxe du lanceur
+      - name: Launcher syntax
         run: /bin/bash -n bin/claude-docker
-      - name: Hook de push
+      - name: Push hook
         run: /bin/bash tests/push-guard.test.sh
-      - name: Lanceur (sans Docker)
+      - name: Launcher (no Docker)
         run: /bin/bash tests/launcher.test.sh
-      - name: Synchro des agents
+      - name: Agents sync
         run: /bin/bash tests/agents-sync.test.sh
 
   docker:
-    name: Image et lancement
+    name: Image and launch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tests de bout en bout
+      - name: End-to-end tests
         run: bash tests/docker.test.sh

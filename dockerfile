@@ -1,15 +1,15 @@
-# Claude Code CLI dans un conteneur générique
+# Claude Code CLI in a general-purpose container
 FROM debian:bookworm-slim
 
-# Versions installées. Pour mettre à jour : change-les ici, l'image est
-# reconstruite au lancement suivant. Empreintes de mise : SHASUMS256.txt de
-# la release, https://github.com/jdx/mise/releases
+# Installed versions. To update: change them here, the image is rebuilt
+# on the next launch. mise checksums: SHASUMS256.txt of the release,
+# https://github.com/jdx/mise/releases
 ARG CLAUDE_VERSION=2.1.332
 ARG MISE_VERSION=v2026.11.14
 ARG MISE_SHA256_AMD64=6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
 ARG MISE_SHA256_ARM64=7bd3b2d5ffff077a7662ba186c09600e5b40c1eee9df0c264ed67642ce0a8698
 
-# Outils de base utiles à Claude Code (git, recherche, réseau)
+# Basic tools Claude Code needs (git, search, network)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -24,8 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Client Docker, Compose v2 et Buildx (dépôt officiel Docker), sans démon :
-# ils parlent au Docker de l'hôte quand claude-docker --docker monte son socket
+# Docker client, Compose v2 and Buildx (official Docker repository), no daemon:
+# they talk to the host's Docker when claude-docker --docker mounts its socket
 RUN install -m 0755 -d /etc/apt/keyrings \
     && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
     && chmod a+r /etc/apt/keyrings/docker.asc \
@@ -38,16 +38,16 @@ RUN install -m 0755 -d /etc/apt/keyrings \
         docker-buildx-plugin \
     && rm -rf /var/lib/apt/lists/*
 
-# /usr/bin/git devient un relais vers l'enveloppe de contrôle des push
-# (config/managed/bin/git) quand elle est montée. Le vrai git reste dans
-# /usr/lib/git-core ; le détournement dpkg survit à une mise à jour du paquet.
+# /usr/bin/git becomes a relay to the push-control wrapper
+# (config/managed/bin/git) when it is mounted. The real git stays in
+# /usr/lib/git-core; the dpkg diversion survives a package upgrade.
 RUN dpkg-divert --local --rename --add /usr/bin/git \
     && printf '%s\n' '#!/bin/sh' \
         '[ -f /etc/claude-code/bin/git ] && exec bash /etc/claude-code/bin/git "$@"' \
         'exec /usr/lib/git-core/git "$@"' > /usr/bin/git \
     && chmod 755 /usr/bin/git
 
-# Utilisateur non-root (UID/GID ajustables pour coller à ceux de l'hôte)
+# Non-root user (UID/GID adjustable to match the host's)
 ARG USERNAME=dev
 ARG UID=1000
 ARG GID=1000
@@ -60,18 +60,18 @@ USER ${USERNAME}
 ENV HOME=/home/${USERNAME}
 ENV PATH=${HOME}/.local/bin:${PATH}
 
-# Toute la config Claude (session, réglages, historique) dans un seul dossier,
-# à monter en volume pour la conserver entre les lancements
+# All Claude config (session, settings, history) in a single folder,
+# mounted as a volume to keep it between launches
 ENV CLAUDE_CONFIG_DIR=${HOME}/.claude
 RUN mkdir -p ${CLAUDE_CONFIG_DIR}
 
-# La version de Claude Code est fixée par CLAUDE_VERSION
+# The Claude Code version is pinned by CLAUDE_VERSION
 ENV DISABLE_AUTOUPDATER=1
 
-# Installeur natif officiel, à la version fixée
+# Official native installer, at the pinned version
 RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}"
 
-# mise : langages et outils installés sans root, conservés dans un volume
+# mise: languages and tools installed without root, kept in a volume
 ENV MISE_DATA_DIR=${HOME}/.local/share/mise
 ENV MISE_GLOBAL_CONFIG_FILE=${MISE_DATA_DIR}/config.toml \
     MISE_TRUSTED_CONFIG_PATHS=/ \
@@ -81,7 +81,7 @@ ENV MISE_GLOBAL_CONFIG_FILE=${MISE_DATA_DIR}/config.toml \
 RUN case "$(dpkg --print-architecture)" in \
         amd64) arch=x64; sum=${MISE_SHA256_AMD64} ;; \
         arm64) arch=arm64; sum=${MISE_SHA256_ARM64} ;; \
-        *) echo "architecture non prise en charge pour mise" >&2; exit 1 ;; \
+        *) echo "unsupported architecture for mise" >&2; exit 1 ;; \
     esac \
     && mkdir -p ${HOME}/.local/bin ${MISE_DATA_DIR} \
     && curl -fsSL -o ${HOME}/.local/bin/mise \

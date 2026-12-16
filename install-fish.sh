@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installe la fonction fish `claude-docker` (+ abréviation `clauded`).
+# Installs the fish function `claude-docker` (+ the `clauded` abbreviation).
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -13,4 +13,4 @@ set -gx CLAUDE_DOCKER_REPO "$REPO_DIR"
 abbr -a clauded claude-docker
 CONF
 
-echo "Installé. Ouvre un nouveau shell fish puis lance 'claude-docker' (ou 'clauded') dans un projet."
+echo "Installed. Open a new fish shell, then run 'claude-docker' (or 'clauded') in a project."

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Met à jour les versions fixées en tête du dockerfile : Claude Code, mise et
-# les empreintes SHA-256 des binaires mise.
-# Usage : scripts/update-versions.sh            écrit les nouvelles versions
-#         scripts/update-versions.sh --check    n'écrit rien, sort en 1 s'il y en a
-# CLAUDE_CHANNEL=stable suit le canal stable de Claude Code (défaut : latest).
+# Updates the versions pinned at the top of the dockerfile: Claude Code, mise and
+# the SHA-256 checksums of the mise binaries.
+# Usage: scripts/update-versions.sh            writes the new versions
+#        scripts/update-versions.sh --check    writes nothing, exits 1 if there are any
+# CLAUDE_CHANNEL=stable follows the Claude Code stable channel (default: latest).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,19 +24,19 @@ die() { echo "update-versions: $*" >&2; exit 2; }
 
 # --- Claude Code
 claude_new="$(curl -fsSL "https://downloads.claude.ai/claude-code-releases/$CHANNEL")" ||
-    die "version de Claude Code introuvable (canal $CHANNEL)"
-[[ "$claude_new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version de Claude Code inattendue : $claude_new"
+    die "Claude Code version not found (channel $CHANNEL)"
+[[ "$claude_new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected Claude Code version: $claude_new"
 
-# --- mise : dernière release, puis ses empreintes
+# --- mise: latest release, then its checksums
 mise_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/jdx/mise/releases/latest)" ||
-    die "dernière release de mise introuvable"
+    die "latest mise release not found"
 mise_new="${mise_url##*/}"
-[[ "$mise_new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version de mise inattendue : $mise_new"
+[[ "$mise_new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected mise version: $mise_new"
 
 changed=0
-report() { # <nom> <actuelle> <nouvelle>
+report() { # <name> <current> <new>
     if [[ "$2" != "$3" ]]; then
-        echo "$1 : $2 → $3"
+        echo "$1: $2 → $3"
         changed=1
     fi
 }
@@ -47,18 +47,18 @@ report "Claude Code" "$claude_cur" "$claude_new"
 report "mise" "$mise_cur" "$mise_new"
 
 if [[ "$changed" == 0 ]]; then
-    echo "Versions à jour : Claude Code $claude_cur, mise $mise_cur"
+    echo "Versions up to date: Claude Code $claude_cur, mise $mise_cur"
     exit 0
 fi
 [[ -z "$CHECK" ]] || exit 1
 
 if [[ "$mise_cur" != "$mise_new" ]]; then
     sums="$(curl -fsSL "https://github.com/jdx/mise/releases/download/$mise_new/SHASUMS256.txt")" ||
-        die "empreintes de mise $mise_new introuvables"
+        die "mise $mise_new checksums not found"
     sum_of() {
         local s
         s="$(printf '%s\n' "$sums" | awk -v f="mise-$mise_new-linux-$1" '$2 == f || $2 == "./" f { print $1 }')"
-        [[ "$s" =~ ^[0-9a-f]{64}$ ]] || die "empreinte de mise $mise_new linux-$1 introuvable"
+        [[ "$s" =~ ^[0-9a-f]{64}$ ]] || die "mise $mise_new linux-$1 checksum not found"
         printf '%s\n' "$s"
     }
     amd64="$(sum_of x64)"

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Enveloppe de git : dans le conteneur, /usr/bin/git y renvoie (voir le
-# dockerfile), donc tout appel à git passe ici. Second filet de la règle de push. Le hook push-guard.sh ne voit que les commandes que
-# Claude lance directement ; un push fait par un script, un Makefile ou un
-# outil passe ici.
+# git wrapper: in the container, /usr/bin/git forwards here (see the
+# dockerfile), so every git call goes through this file. Second safety net of
+# the push rule: the push-guard.sh hook only sees the commands Claude runs
+# directly; a push made by a script, a Makefile or a tool ends up here.
 #
-# Un push hors des cas autorisés (push-policy.sh) est refusé, sauf si le hook
-# vient de demander l'accord de l'utilisateur pour la commande en cours.
+# A push outside the allowed cases (push-policy.sh) is refused, unless the
+# hook has just asked the user's approval for the current command.
 REAL=/usr/lib/git-core/git
 
 case " $* " in *" push "*|*" send-pack "*) ;; *) exec "$REAL" "$@" ;; esac
@@ -13,11 +13,11 @@ case " $* " in *" push "*|*" send-pack "*) ;; *) exec "$REAL" "$@" ;; esac
 PUSH_GIT=$REAL
 # shellcheck source=config/managed/hooks/push-policy.sh
 . /etc/claude-code/hooks/push-policy.sh 2>/dev/null || {
-    echo "claude-docker: règle de push introuvable, push refusé" >&2
+    echo "claude-docker: push rule not found, push refused" >&2
     exit 1
 }
 
-# Options globales de git, jusqu'à la sous-commande
+# git global options, up to the subcommand
 args=("$@")
 count=${#args[@]}
 dir=$PWD
@@ -35,15 +35,15 @@ sub=${args[$i]:-}
 [ "$sub" = push ] || [ "$sub" = send-pack ] || exec "$REAL" "$@"
 
 rest=("${args[@]:$((i + 1))}")
-# send-pack, la commande interne derrière push, n'a aucune exception
+# send-pack, the internal command behind push, has no exception
 if push_mark_present || { [ "$sub" = push ] && push_allowed "$dir" ${rest[@]+"${rest[@]}"}; }; then
     exec "$REAL" "$@"
 fi
 
 cat >&2 <<'MSG'
-claude-docker: push refusé.
-Ce push n'est pas dans les cas autorisés (CLAUDE_AGENTS_PUSH, CLAUDE_PUSH_ALLOW)
-et il n'a pas été lancé directement par Claude : l'utilisateur n'a pas pu
-donner son accord. Lance « git push » comme commande à part entière.
+claude-docker: push refused.
+This push is not one of the allowed cases (CLAUDE_AGENTS_PUSH, CLAUDE_PUSH_ALLOW)
+and was not run directly by Claude, so the user could not approve it.
+Run "git push" as a command of its own.
 MSG
 exit 1

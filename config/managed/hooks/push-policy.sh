@@ -1,26 +1,26 @@
 # shellcheck shell=bash
-# Règle de push partagée par le hook push-guard.sh et par l'enveloppe de git
-# (config/managed/bin/git). À sourcer.
+# Push rule shared by the push-guard.sh hook and the git wrapper
+# (config/managed/bin/git). To be sourced.
 #
-# Un push passe sans accord de l'utilisateur seulement pour :
-#   - les repos d'agents de CLAUDE_AGENTS_PUSH ;
-#   - les couples repo:branche de CLAUDE_PUSH_ALLOW (ex. api:claude/*).
+# A push goes through without the user's approval only for:
+#   - the agent repos of CLAUDE_AGENTS_PUSH;
+#   - the repo:branch pairs of CLAUDE_PUSH_ALLOW (e.g. api:claude/*).
 
-# Le vrai git : l'enveloppe le fixe pour ne pas se rappeler elle-même
+# The real git: the wrapper sets it so it does not call itself
 PUSH_GIT="${PUSH_GIT:-git}"
 
-# Témoin posé par le hook quand il demande l'accord de l'utilisateur : tant
-# qu'il existe, l'enveloppe de git laisse passer les push de la commande en
-# cours. Le hook l'efface au début de chaque commande suivante.
+# Marker set by the hook when it asks for the user's approval: as long as it
+# exists, the git wrapper lets the pushes of the current command through.
+# The hook deletes it at the start of each following command.
 PUSH_MARK_DIR="${TMPDIR:-/tmp}/claude-push-guard-$(id -u)"
 push_mark_set() { mkdir -p "$PUSH_MARK_DIR" && chmod 700 "$PUSH_MARK_DIR" && : > "$PUSH_MARK_DIR/ask"; }
 push_mark_clear() { rm -rf "$PUSH_MARK_DIR"; }
 push_mark_present() { [ -e "$PUSH_MARK_DIR/ask" ]; }
 
-# Chemin absolu réel d'un dossier, vide s'il n'existe pas
+# Real absolute path of a folder, empty if it does not exist
 real() { (cd "$1" 2>/dev/null && pwd -P); }
 
-# $1 relatif à $2 ; vide si le chemin contient une variable non développée
+# $1 relative to $2; empty if the path contains an unexpanded variable
 resolve() {
     local p=$1
     # shellcheck disable=SC2088
@@ -35,7 +35,7 @@ resolve() {
 
 in_list() { case ",$2," in *",$1,"*) return 0 ;; esac; return 1; }
 
-# Le dépôt $1 est-il un repo d'agents inscriptible ?
+# Is repository $1 a writable agent repo?
 is_push_hub() {
     local top=$1 entry name src hub
     local IFS=,
@@ -51,7 +51,7 @@ is_push_hub() {
     return 1
 }
 
-# La branche $2 du repo nommé $1 est-elle dans CLAUDE_PUSH_ALLOW ?
+# Is branch $2 of the repo named $1 in CLAUDE_PUSH_ALLOW?
 branch_allowed() {
     local repo=$1 branch=$2 entry glob
     local IFS=,
@@ -64,7 +64,7 @@ branch_allowed() {
     return 1
 }
 
-# Analyse « git push <args> » lancé depuis $dir. Retourne 0 si autorisé.
+# Analyzes "git push <args>" run from $dir. Returns 0 if allowed.
 push_allowed() {
     local dir=$1; shift
     local a remote="" refs="" skip=0 top url repo branch
@@ -84,7 +84,7 @@ push_allowed() {
     [ -n "$dir" ] || return 1
     top="$("$PUSH_GIT" -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
     top="$(real "$top")"
-    # Le remote doit être un remote configuré du repo, pas une URL
+    # The remote must be a remote configured in the repo, not a URL
     url="$("$PUSH_GIT" -C "$top" remote get-url "${remote:-origin}" 2>/dev/null)" || return 1
 
     is_push_hub "$top" && return 0
