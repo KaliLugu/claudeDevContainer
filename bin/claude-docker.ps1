@@ -1,6 +1,6 @@
-# Lance Claude Code dans le conteneur, avec le dossier courant comme projet.
-# Équivalent PowerShell (Windows + Docker Desktop) de bin/claude-docker.
-# Usage : claude-docker.ps1 [--rebuild] [--no-sudo] [--docker] [--gpu[=all|0,1]] [arguments passés à claude...]
+# Runs Claude Code in the container, with the current folder as the project.
+# PowerShell equivalent (Windows + Docker Desktop) of bin/claude-docker.
+# Usage: claude-docker.ps1 [--rebuild] [--no-sudo] [--docker] [--gpu[=all|0,1]] [arguments passed to claude...]
 $ErrorActionPreference = 'Stop'
 
 $RepoDir      = Split-Path -Parent $PSScriptRoot
@@ -8,6 +8,66 @@ $Image        = if ($env:CLAUDE_DOCKER_IMAGE) { $env:CLAUDE_DOCKER_IMAGE } else 
 $ConfigVolume = if ($env:CLAUDE_DOCKER_CONFIG_VOLUME) { $env:CLAUDE_DOCKER_CONFIG_VOLUME } else { 'claude-config' }
 $ToolsVolume  = if ($env:CLAUDE_DOCKER_TOOLS_VOLUME) { $env:CLAUDE_DOCKER_TOOLS_VOLUME } else { 'claude-tools' }
 $ProjectDir   = (Get-Location).ProviderPath
+
+# Update of this repo: at most once a day, in an interactive terminal, offers
+# a `git pull --ff-only` if the upstream branch moved ahead on the remote,
+# then restarts with the new version. See bin/claude-docker.
+$updateState = Join-Path $RepoDir '.update-check'
+function Invoke-UpdateCheck {
+    $setting = $env:CLAUDE_DOCKER_UPDATE_CHECK
+    $envPath = Join-Path $RepoDir '.env'
+    if (-not $setting -and (Test-Path $envPath)) {
+        $line = Select-String -Path $envPath -Pattern '^CLAUDE_DOCKER_UPDATE_CHECK=(.*)$' | Select-Object -Last 1
+        if ($line) { $setting = $line.Matches[0].Groups[1].Value.Trim() }
+    }
+    if ($setting -eq '0') { return $false }
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
+    if (-not (Test-Path (Join-Path $RepoDir '.git')) -or -not (Get-Command git -ErrorAction SilentlyContinue)) { return $false }
+    $state = if (Test-Path $updateState) { (Get-Content $updateState -Raw).Trim() } else { '' }
+    if ($state -eq 'never') { return $false }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($state -match '^\d+$' -and $now - [long]$state -lt 86400) { return $false }
+    Set-Content -Path $updateState -Value $now -ErrorAction SilentlyContinue
+
+    $ErrorActionPreference = 'SilentlyContinue'
+    $upstream = git -C $RepoDir rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $upstream) { return $false }
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o ConnectTimeout=5'
+    git -C $RepoDir -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 fetch --quiet ($upstream -split '/')[0] 2>$null | Out-Null
+    $fetched = $LASTEXITCODE -eq 0
+    Remove-Item Env:GIT_TERMINAL_PROMPT, Env:GIT_SSH_COMMAND
+    if (-not $fetched) { return $false }
+    $behind = [int](git -C $RepoDir rev-list --count 'HEAD..@{u}' 2>$null)
+    if ($behind -le 0) { return $false }
+
+    Write-Host "claude-docker: an update is available ($behind new commit(s) on $upstream)."
+    $answer = Read-Host "Update now? [y]es / [n]o / [d]on't ask again"
+    switch -Regex ($answer) {
+        '^(y|yes)$' {
+            git -C $RepoDir pull --ff-only --quiet | Out-Host
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host 'claude-docker: updated. See CHANGELOG.md for what changed.'
+                return $true
+            }
+            Write-Warning "claude-docker: update failed (local changes or diverged branch?), continuing with the current version. Run 'git pull' in $RepoDir."
+        }
+        '^d$' {
+            Set-Content -Path $updateState -Value 'never'
+            Write-Host "claude-docker: update check disabled. Delete $updateState to enable it again."
+        }
+    }
+    return $false
+}
+if (Invoke-UpdateCheck) {
+    # The script runs in the user's PowerShell session: the variable is
+    # restored after the restart.
+    $previous = $env:CLAUDE_DOCKER_UPDATE_CHECK
+    $env:CLAUDE_DOCKER_UPDATE_CHECK = '0'
+    try { & (Join-Path $RepoDir 'bin\claude-docker.ps1') @args }
+    finally { $env:CLAUDE_DOCKER_UPDATE_CHECK = $previous }
+    exit $LASTEXITCODE
+}
 
 $claudeArgs = @($args)
 $rebuild = $false
@@ -25,9 +85,9 @@ while ($claudeArgs.Count -gt 0 -and ($claudeArgs[0] -in '--rebuild', '--no-sudo'
     $claudeArgs = @($claudeArgs | Select-Object -Skip 1)
 }
 
-# Construit l'image si absente, si le dockerfile a changé ou si --rebuild.
-# Sous Windows, Docker Desktop gère les droits des montages : UID/GID par
-# défaut (1000) du dockerfile.
+# Builds the image if missing, if the dockerfile changed or with --rebuild.
+# On Windows, Docker Desktop handles mount permissions: default UID/GID
+# (1000) of the dockerfile.
 $dockerfileSum = (Get-FileHash (Join-Path $RepoDir 'dockerfile') -Algorithm SHA256).Hash
 $builtSum = & {
     $ErrorActionPreference = 'SilentlyContinue'
@@ -41,10 +101,10 @@ if ($rebuild -or $builtSum -ne $dockerfileSum) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-# C:\Users\moi\projet -> /c/Users/moi/projet : chemin stable par projet dans le
-# conteneur, pour que l'historique Claude reste distinct par projet.
+# C:\Users\me\project -> /c/Users/me/project: stable path per project in the
+# container, so that Claude history stays separate per project.
 if ($ProjectDir -notmatch '^([A-Za-z]):\\') {
-    Write-Error "Dossier non supporté (lecteur local attendu) : $ProjectDir"
+    Write-Error "Unsupported folder (local drive expected): $ProjectDir"
 }
 $ContainerDir = '/' + $Matches[1].ToLower() + ($ProjectDir.Substring(2) -replace '\\', '/')
 $ContainerDir = $ContainerDir.TrimEnd('/')
@@ -57,9 +117,9 @@ $dockerArgs = @(
     '--name', $name,
     '-v', "${ConfigVolume}:/home/dev/.claude",
     '-v', "${ToolsVolume}:/home/dev/.local/share/mise",
-    # Règles globales versionnées dans ce repo (lecture seule)
+    # Global rules versioned in this repo (read-only)
     '-v', "$(Join-Path $RepoDir 'config\CLAUDE.md'):/home/dev/.claude/CLAUDE.md:ro",
-    # Réglages imposés et hooks (contrôle des push), non modifiables par Claude
+    # Enforced settings and hooks (push control), not modifiable by Claude
     '-v', "$(Join-Path $RepoDir 'config\managed'):/etc/claude-code:ro",
     '-v', "${ProjectDir}:${ContainerDir}",
     '-w', $ContainerDir,
@@ -70,13 +130,13 @@ $dockerArgs = @(
 if ($noSudo) {
     $dockerArgs += @('--security-opt', 'no-new-privileges', '-e', 'CLAUDE_DOCKER_NO_SUDO=1')
 } else {
-    # Seulement ce qu'il faut à sudo et apt
+    # Only what sudo and apt need
     foreach ($cap in 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETUID', 'SETGID', 'KILL', 'AUDIT_WRITE', 'NET_BIND_SERVICE') {
         $dockerArgs += @('--cap-add', $cap)
     }
 }
 
-# Pseudo-terminal seulement si on est dans un terminal
+# Pseudo-terminal only when running in a terminal
 $dockerArgs += '-i'
 if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
     $dockerArgs += '-t'
@@ -87,8 +147,8 @@ if (Test-Path $envFile) {
     $dockerArgs += @('--env-file', $envFile)
 }
 
-# Docker de l'hôte (--docker ou CLAUDE_DOCKER_HOST_DOCKER=1) : socket de
-# Docker Desktop monté, réseau de l'hôte, dev ajouté au groupe du socket.
+# Host Docker (--docker or CLAUDE_DOCKER_HOST_DOCKER=1): Docker Desktop
+# socket mounted, host network, dev added to the socket's group.
 if (-not $hostDocker -and (Test-Path $envFile)) {
     $line = Select-String -Path $envFile -Pattern '^CLAUDE_DOCKER_HOST_DOCKER=(.*)$' | Select-Object -Last 1
     if ($line) { $v = $line.Matches[0].Groups[1].Value.Trim(); $hostDocker = $v -ne '' -and $v -ne '0' }
@@ -102,13 +162,13 @@ if ($hostDocker) {
         $dockerArgs += @('-v', '/var/run/docker.sock:/var/run/docker.sock',
             '--group-add', $Matches[1], '--network', 'host', '-e', 'CLAUDE_DOCKER_HOST_DOCKER=1')
     } else {
-        Write-Warning 'claude-docker: --docker : socket Docker introuvable, lancement sans'
+        Write-Warning 'claude-docker: --docker: Docker socket not found, starting without it'
         $dockerArgs += @('-e', 'CLAUDE_DOCKER_HOST_DOCKER=')
     }
 }
 
-# Dossiers de l'hôte à monter (fichier mounts de ce repo) : une entrée par
-# ligne, source[:destination][:ro]. Destination par défaut : /mnt/<nom>.
+# Host folders to mount (mounts file of this repo): one entry per line,
+# source[:destination][:ro]. Default destination: /mnt/<name>.
 $mountsFile = if ($env:CLAUDE_DOCKER_MOUNTS_FILE) { $env:CLAUDE_DOCKER_MOUNTS_FILE } else { Join-Path $RepoDir 'mounts' }
 $mounted = @()
 if (Test-Path $mountsFile) {
@@ -119,24 +179,24 @@ if (Test-Path $mountsFile) {
         $mode = ''
         if ($line -match ':ro$') { $mode = ':ro'; $line = $line.Substring(0, $line.Length - 3) }
         elseif ($line -match ':rw$') { $line = $line.Substring(0, $line.Length - 3) }
-        # C:\chemin, ~\chemin ou chemin relatif à ce repo, puis :/destination éventuelle
+        # C:\path, ~\path or path relative to this repo, then optional :/destination
         if ($line -notmatch '^([A-Za-z]:[^:]*|[^:]+)(?::(.*))?$') { continue }
         $src = $Matches[1]; $dst = $Matches[2]
         if ($src -like '~*') { $src = $HOME + $src.Substring(1) }
         if (-not [System.IO.Path]::IsPathRooted($src)) { $src = Join-Path $RepoDir $src }
-        if (-not (Test-Path $src)) { Write-Warning "claude-docker: mounts : $src introuvable (ignoré)"; continue }
+        if (-not (Test-Path $src)) { Write-Warning "claude-docker: mounts: $src not found (ignored)"; continue }
         $src = (Resolve-Path $src).ProviderPath.TrimEnd('\')
         if (-not $dst) {
             $leaf = Split-Path -Leaf $src
-            if (-not $leaf -or $leaf -match ':$') { Write-Warning "claude-docker: mounts : $src demande une destination explicite (ignoré)"; continue }
+            if (-not $leaf -or $leaf -match ':$') { Write-Warning "claude-docker: mounts: $src needs an explicit destination (ignored)"; continue }
             $dst = "/mnt/$leaf"
         }
         $dst = $dst.TrimEnd('/')
         if (-not $dst.StartsWith('/') -or $dst.Contains(':')) {
-            Write-Warning "claude-docker: mounts : destination invalide '$dst' pour $src, chemin absolu attendu (ignoré)"; continue
+            Write-Warning "claude-docker: mounts: invalid destination '$dst' for $src, absolute path expected (ignored)"; continue
         }
         if ($mounted -contains $dst -or $mounted -contains "${dst}:ro") {
-            Write-Warning "claude-docker: mounts : $dst déjà utilisé, $src ignoré (donne-lui une destination : ${src}:/mnt/autre-nom)"; continue
+            Write-Warning "claude-docker: mounts: $dst already used, $src ignored (give it a destination: ${src}:/mnt/other-name)"; continue
         }
         $dockerArgs += @('-v', "${src}:${dst}${mode}")
         $mounted += "${dst}${mode}"
@@ -144,8 +204,8 @@ if (Test-Path $mountsFile) {
 }
 $dockerArgs += @('-e', "CLAUDE_DOCKER_MOUNTS=$($mounted -join ',')")
 
-# GPU NVIDIA (--gpu ou CLAUDE_DOCKER_GPU) : Docker Desktop avec WSL2 et un
-# pilote NVIDIA récent sous Windows. all (ou 1) : tous les GPU ; 0,1 : ceux-là.
+# NVIDIA GPU (--gpu or CLAUDE_DOCKER_GPU): Docker Desktop with WSL2 and a
+# recent NVIDIA driver on Windows. all (or 1): all GPUs; 0,1: only those.
 if (-not $gpu -and (Test-Path $envFile)) {
     $line = Select-String -Path $envFile -Pattern '^CLAUDE_DOCKER_GPU=(.*)$' | Select-Object -Last 1
     if ($line) { $gpu = $line.Matches[0].Groups[1].Value.Trim() }
@@ -154,14 +214,14 @@ $gpuMode = ''
 if ($gpu -and $gpu -ne '0') {
     $gpus = if ($gpu -in '1', 'all', 'nvidia') { 'all' } elseif ($gpu -match '^\d+(,\d+)*$') { "`"device=$gpu`"" } else { '' }
     if (-not $gpus) {
-        Write-Warning "claude-docker: CLAUDE_DOCKER_GPU : valeur '$gpu' non prise en charge sous Windows (attendu all ou 0,1), lancement sans GPU"
+        Write-Warning "claude-docker: CLAUDE_DOCKER_GPU: value '$gpu' not supported on Windows (expected all or 0,1), starting without GPU"
     } else {
         & { $ErrorActionPreference = 'SilentlyContinue'; docker run --rm --gpus $gpus --entrypoint true $Image 2>$null | Out-Null }
         if ($LASTEXITCODE -eq 0) {
             $dockerArgs += @('--gpus', $gpus, '-e', 'NVIDIA_DRIVER_CAPABILITIES=all')
             $gpuMode = 'nvidia'
         } else {
-            Write-Warning 'claude-docker: --gpu : GPU NVIDIA inaccessible (Docker Desktop avec WSL2 et pilote NVIDIA à jour ?), lancement sans GPU'
+            Write-Warning 'claude-docker: --gpu: NVIDIA GPU not reachable (Docker Desktop with WSL2 and an up-to-date NVIDIA driver?), starting without GPU'
         }
     }
 }

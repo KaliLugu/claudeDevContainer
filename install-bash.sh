@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installe la fonction bash `claude-docker` (+ alias `clauded`) via ~/.bashrc.
-# Relançable sans risque : le bloc existant est remplacé.
+# Installs the bash function `claude-docker` (+ the `clauded` alias) through ~/.bashrc.
+# Safe to run again: the existing block is replaced.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -10,7 +10,7 @@ END="# <<< claude-docker <<<"
 
 touch "$BASHRC"
 
-# Retire un éventuel bloc précédent (ex. si le repo a été déplacé)
+# Removes a previous block, if any (e.g. if the repo was moved)
 if grep -qF "$BEGIN" "$BASHRC"; then
     tmp="$(mktemp)"
     sed "/^$BEGIN\$/,/^$END\$/d" "$BASHRC" > "$tmp"
@@ -25,4 +25,4 @@ fi
     echo "$END"
 } >> "$BASHRC"
 
-echo "Installé dans $BASHRC. Lance 'source $BASHRC' (ou ouvre un nouveau shell) puis 'claude-docker' (ou 'clauded') dans un projet."
+echo "Installed in $BASHRC. Run 'source $BASHRC' (or open a new shell), then 'claude-docker' (or 'clauded') in a project."

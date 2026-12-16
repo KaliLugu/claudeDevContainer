@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Hook PreToolUse (Bash) : tout ce qui publie sur un remote (git push, merge de
-# PR) demande l'accord de l'utilisateur, sauf les cas de push-policy.sh.
-# Dans le doute (chemin non résolu, --force, refspec inhabituel), il demande.
+# PreToolUse hook (Bash): anything that publishes to a remote (git push, PR
+# merge) asks for the user's approval, except the cases of push-policy.sh.
+# When in doubt (unresolved path, --force, unusual refspec), it asks.
 set -u
 
 # shellcheck source=config/managed/hooks/push-policy.sh
 . "$(dirname "$0")/push-policy.sh"
 
-# Un accord ne vaut que pour la commande qui l'a obtenu
+# An approval only applies to the command that got it
 push_mark_clear
 
 input="$(cat)"
 case "$input" in *push*|*merge*|*send-pack*|*receive-pack*) ;; *) exit 0 ;; esac
 
 if ! command -v jq >/dev/null 2>&1; then
-    echo "push-guard: jq absent de l'image, relance avec claude-docker --rebuild" >&2
+    echo "push-guard: jq missing from the image, restart with claude-docker --rebuild" >&2
     exit 2
 fi
 
@@ -28,7 +28,7 @@ ask() {
     exit 0
 }
 
-# Découpe la commande en commandes simples
+# Splits the command into simple commands
 segments="$(printf '%s\n' "$cmd" | sed -e 's/&&/;/g' -e 's/||/;/g' -e 's/\$(/;/g' | tr ';|()`&' '\n')"
 
 dir="$(real "$cwd")"
@@ -51,17 +51,17 @@ while IFS= read -r seg; do
         case "$tok" in
             gh|*/gh)
                 if [ "${1:-}" = pr ] && [ "${2:-}" = merge ]; then
-                    ask "Merge de PR : accord de l'utilisateur requis."
+                    ask "PR merge: user approval required."
                 fi
                 break ;;
             git-send-pack|*/git-send-pack|git-receive-pack|*/git-receive-pack)
                 push_mark_set
-                ask "Commande interne de push : accord de l'utilisateur requis." ;;
+                ask "Internal push command: user approval required." ;;
             git|*/git|*/git.distrib) ;;
             *) continue ;;
         esac
 
-        # Options globales de git, jusqu'à la sous-commande
+        # git global options, up to the subcommand
         gdir=$dir
         while [ $# -gt 0 ]; do
             tok=${1//\"/}; tok=${tok//\'/}
@@ -76,7 +76,7 @@ while IFS= read -r seg; do
         done
         if [ "${1:-}" = send-pack ]; then
             push_mark_set
-            ask "Commande interne de push : accord de l'utilisateur requis."
+            ask "Internal push command: user approval required."
         fi
         if [ "${1:-}" = push ]; then
             shift
@@ -84,7 +84,7 @@ while IFS= read -r seg; do
             for t in "$@"; do t=${t//\"/}; t=${t//\'/}; args+=("$t"); done
             if ! push_allowed "$gdir" ${args[@]+"${args[@]}"}; then
                 push_mark_set
-                ask "git push hors des cas autorisés (CLAUDE_AGENTS_PUSH, CLAUDE_PUSH_ALLOW) : accord de l'utilisateur requis."
+                ask "git push outside the allowed cases (CLAUDE_AGENTS_PUSH, CLAUDE_PUSH_ALLOW): user approval required."
             fi
         fi
         break

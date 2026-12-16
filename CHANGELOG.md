@@ -1,79 +1,89 @@
-# Journal des changements
+# Changelog
 
-Ce qui change pour ceux qui utilisent claude-docker, du plus récent au plus
-ancien. Les changements de comportement, ceux qui demandent une action ou
-peuvent surprendre après un `git pull`, sont en tête de chaque entrée.
+What changes for claude-docker users, from newest to oldest. Behavior
+changes, those that require an action or may surprise you after a
+`git pull`, are at the top of each entry.
 
 ## 2026-12-16
 
-### Nouveautés
+### Behavior changes
 
-- **Dossiers supplémentaires** : le fichier `mounts` de ce repo (modèle :
-  `mounts.template`) liste des dossiers de ta machine à monter dans le
-  conteneur, en `/mnt/<nom>` par défaut ou à l'endroit choisi, en lecture
-  seule avec `:ro`. Voir « Dossiers supplémentaires » dans le README.
-- **`claude-docker --gpu`** (ou `CLAUDE_DOCKER_GPU` dans `.env`) : accès au
-  GPU, pour le rendu 3D ou le calcul. NVIDIA (Linux avec NVIDIA Container
-  Toolkit, Windows avec Docker Desktop WSL2), ou Intel/AMD avec
-  `--gpu=dri` sous Linux. Sans effet sous macOS. Voir « GPU » dans le README.
+- **English**: the documentation, the scripts' messages, the comments and
+  the global rules given to Claude (`config/CLAUDE.md`) are now in English.
+  Settings and variable names do not change. The image is rebuilt by itself
+  on the next launch (the `dockerfile` comments changed).
+
+### New
+
+- **claude-docker updates**: at launch, at most once a day, the script
+  offers to fetch the new commits of this repo (`y` / `n` / `d` to stop
+  asking). Can be disabled with `CLAUDE_DOCKER_UPDATE_CHECK=0` in `.env`.
+  See "Updating claude-docker" in the README.
+- **Extra folders**: this repo's `mounts` file (template:
+  `mounts.template`) lists folders of your machine to mount in the
+  container, in `/mnt/<name>` by default or at the chosen place, read-only
+  with `:ro`. See "Extra folders" in the README.
+- **`claude-docker --gpu`** (or `CLAUDE_DOCKER_GPU` in `.env`): GPU access,
+  for 3D rendering or compute. NVIDIA (Linux with NVIDIA Container Toolkit,
+  Windows with Docker Desktop WSL2), or Intel/AMD with `--gpu=dri` on Linux.
+  No effect on macOS. See "GPU" in the README.
 
 ## 2026-12-04
 
-### Changements de comportement
+### Behavior changes
 
-- **Image** : contient maintenant le client Docker, Compose v2 et Buildx.
-  L'image est reconstruite d'elle-même au premier lancement.
+- **Image**: now contains the Docker client, Compose v2 and Buildx. The
+  image is rebuilt by itself on the first launch.
 
-### Nouveautés
+### New
 
-- **`claude-docker --docker`** (ou `CLAUDE_DOCKER_HOST_DOCKER=1` dans
-  `.env`) : monte le socket Docker de l'hôte et lance le conteneur sur le
-  réseau de l'hôte, pour que Claude puisse utiliser `docker` et
-  `docker compose` sur le projet. Équivaut à un accès root à ta machine :
-  lis « Docker de l'hôte » dans le README avant de l'activer.
+- **`claude-docker --docker`** (or `CLAUDE_DOCKER_HOST_DOCKER=1` in
+  `.env`): mounts the host's Docker socket and runs the container on the
+  host network, so that Claude can use `docker` and `docker compose` on the
+  project. Equivalent to root access to your machine: read "Host Docker" in
+  the README before enabling it.
 
 ## 2026-11-27
 
-### Changements de comportement
+### Behavior changes
 
-- **Push** : tout `git push` et tout merge de PR demandent maintenant ton
-  accord dans le terminal, par un hook, quel que soit le mode de permission.
-  Un push lancé depuis un script ou un outil est refusé, quel que soit le
-  chemin par lequel `git` est appelé (`/usr/bin/git`, `sudo git`).
-- **Exceptions de push** : un `CLAUDE.md` de repo ne peut plus autoriser un
-  push. Utilise `CLAUDE_PUSH_ALLOW=repo:branche` dans `.env`
-  (ex. `api:claude/*`).
-- **`sudo`** : Claude a `sudo` sans mot de passe dans le conteneur.
-  `claude-docker --no-sudo` lance une session sans `sudo` ni privilèges.
-- **Clé SSH** : `ssh/` est monté en lecture seule. Si ton `ssh/config` date
-  d'avant, supprime-le et relance `setup-ssh-key.sh` (la clé est conservée).
-- **Mise à jour de Claude Code** : elle ne se fait plus dans le conteneur, ni
-  par `--rebuild`. Les versions de Claude Code et de `mise` sont fixées en
-  tête du `dockerfile` ; change-les là pour mettre à jour.
-- **Reconstruction** : l'image est reconstruite d'elle-même au premier
-  lancement après un changement du `dockerfile`.
-- **Repos d'agents** : la synchronisation est faite par un script avant le
-  démarrage de Claude, plus par Claude lui-même. `state.tsv` change de format
-  (les anciennes dates sont ignorées, une vérification est refaite).
+- **Push**: every `git push` and every PR merge now asks for your approval
+  in the terminal, through a hook, whatever the permission mode. A push
+  started from a script or a tool is refused, whatever path `git` is called
+  through (`/usr/bin/git`, `sudo git`).
+- **Push exceptions**: a repo's `CLAUDE.md` can no longer allow a push. Use
+  `CLAUDE_PUSH_ALLOW=repo:branch` in `.env` (e.g. `api:claude/*`).
+- **`sudo`**: Claude has passwordless `sudo` in the container.
+  `claude-docker --no-sudo` starts a session without `sudo` or privileges.
+- **SSH key**: `ssh/` is mounted read-only. If your `ssh/config` predates
+  this, delete it and run `setup-ssh-key.sh` again (the key is kept).
+- **Claude Code updates**: they no longer happen in the container, nor with
+  `--rebuild`. The versions of Claude Code and `mise` are pinned at the top
+  of the `dockerfile`; change them there to update.
+- **Rebuild**: the image is rebuilt by itself on the first launch after a
+  change of the `dockerfile`.
+- **Agent repos**: the sync is done by a script before Claude starts, no
+  longer by Claude itself. `state.tsv` changes format (old dates are
+  ignored, a check is done again).
 
-### Ajouts
+### Added
 
-- `mise` dans l'image : langages et outils installés sans root, conservés
-  dans le volume `claude-tools`.
-- `.claude-docker/packages` dans un projet : paquets `apt` installés dans une
-  image dérivée. `claude-docker --clean` supprime ces images.
-- Avertissements au lancement pour les réglages de `.env` mal écrits ;
-  `CLAUDE_DOCKER_ENV_FILE` pour utiliser un autre fichier.
-- Tests (`tests/`) et CI GitHub Actions.
-- `scripts/update-versions.sh` et un workflow hebdomadaire qui ouvre une PR
-  quand une nouvelle version de Claude Code ou de `mise` existe.
-- Licence MIT.
+- `mise` in the image: languages and tools installed without root, kept in
+  the `claude-tools` volume.
+- `.claude-docker/packages` in a project: `apt` packages installed in a
+  derived image. `claude-docker --clean` removes these images.
+- Warnings at launch for badly written `.env` settings;
+  `CLAUDE_DOCKER_ENV_FILE` to use another file.
+- Tests (`tests/`) and GitHub Actions CI.
+- `scripts/update-versions.sh` and a weekly workflow that opens a PR when a
+  new version of Claude Code or `mise` exists.
+- MIT license.
 
-### Corrections
+### Fixed
 
-- Le build échouait sur macOS (GID 20 déjà pris dans Debian).
-- `--rebuild` réutilisait le cache et ne réinstallait rien.
-- L'entrée par pipe (`echo … | claude-docker -p`) n'était pas transmise.
-- Capacités Linux du conteneur réduites, nombre de processus limité.
-- Le README décrit ce que le conteneur ne protège pas : projet monté en
-  écriture, réseau ouvert, volumes partagés.
+- The build failed on macOS (GID 20 already taken in Debian).
+- `--rebuild` reused the cache and reinstalled nothing.
+- Piped input (`echo … | claude-docker -p`) was not passed on.
+- Linux capabilities of the container reduced, number of processes limited.
+- The README describes what the container does not protect: project mounted
+  read-write, open network, shared volumes.

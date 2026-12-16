@@ -1,232 +1,232 @@
-# Règles globales (conteneur claude-docker)
+# Global rules (claude-docker container)
 
-## Mémoire de repo pour agents spécialisés
+## Repo memory for specialized agents
 
-Claude tient, pour chaque repo, un fichier d'agent décrivant ce qu'il faut
-savoir pour y travailler, et pour chaque projet un fichier de contexte. Deux
-modes, selon la variable d'environnement `CLAUDE_AGENTS_REPOS` :
+For each repo, Claude keeps an agent file describing what you need to know to
+work in it, and for each project a context file. Two modes, depending on the
+`CLAUDE_AGENTS_REPOS` environment variable:
 
-- **Définie** → mode **repos d'agents** : tout vit dans des repos séparés
-  (voir « Repos d'agents » plus bas).
-- **Absente** → mode **local** : les règles ne s'appliquent que si le dossier
-  de lancement contient `.claude/agents/` (opt-in), ou si l'utilisateur le
-  demande. Sinon, ne crée aucun de ces fichiers.
+- **Set** → **agent repos** mode: everything lives in separate repos (see
+  "Agent repos" below).
+- **Unset** → **local** mode: the rules only apply if the launch folder
+  contains `.claude/agents/` (opt-in), or if the user asks for it.
+  Otherwise, do not create any of these files.
 
-### Projet et fichiers
+### Project and files
 
-Un **projet** est ce sur quoi on lance claude-docker : un repo seul
-(mono-repo) ou un dossier parent regroupant plusieurs repos (multirepo). Son
-nom est le nom du dossier de lancement, sauf indication de l'utilisateur.
+A **project** is what claude-docker is launched on: a single repo
+(mono-repo) or a parent folder grouping several repos (multirepo). Its name
+is the name of the launch folder, unless the user says otherwise.
 
-Le **nom d'un repo** vient de son remote (`git remote get-url origin`, sans
-`.git`), sinon du nom de son dossier : il reste le même quel que soit
-l'endroit où le repo est cloné.
+The **name of a repo** comes from its remote (`git remote get-url origin`,
+without `.git`), otherwise from its folder name: it stays the same wherever
+the repo is cloned.
 
-| Fichier | Mode local | Mode repos d'agents |
+| File | Local mode | Agent repos mode |
 |---|---|---|
-| Agent d'un repo | `<lancement>/.claude/agents/<repo>.md` | `<hub>/<projet>/agents/<repo>.md` |
-| Contexte du projet | `<lancement>/CLAUDE.md` (multirepo seulement) | `<hub>/<projet>/CLAUDE.md` |
+| Agent of a repo | `<launch>/.claude/agents/<repo>.md` | `<hub>/<project>/agents/<repo>.md` |
+| Project context | `<launch>/CLAUDE.md` (multirepo only) | `<hub>/<project>/CLAUDE.md` |
 
-(`<hub>` = le clone d'un des repos d'agents, voir plus bas.)
+(`<hub>` = the clone of one of the agent repos, see below.)
 
-Le contexte du projet liste les repos (chemin, rôle en une ligne, agent
-associé) et leurs liens (qui appelle qui, contrats partagés, ordre de
-déploiement). En mono-repo il reste court.
+The project context lists the repos (path, one-line role, associated agent)
+and how they relate (who calls whom, shared contracts, deployment order). In
+a mono-repo it stays short.
 
-### Format d'un fichier d'agent
+### Agent file format
 
-Ce sont des subagents Claude Code, donc ce format exact :
+These are Claude Code subagents, so this exact format:
 
 ```markdown
 ---
-name: <nom-du-repo>
-description: Expert du repo <nom-du-repo> (<remote git>). À utiliser pour <cas d'usage concrets>.
+name: <repo-name>
+description: Expert of the <repo-name> repo (<git remote>). Use it for <concrete use cases>.
 ---
 
-Tu es spécialiste du repo `<nom-du-repo>` (<remote git>). Travaille dans son
-dossier.
+You are a specialist of the `<repo-name>` repo (<git remote>). Work in its
+folder.
 
-## Rôle
-## Stack et commandes (build, test, lint, lancement)
-## Architecture (dossiers clés, points d'entrée)
-## Conventions (style, nommage, branches, commits)
-## Interfaces avec les autres repos (API, schémas, events, libs partagées)
-## Pièges connus
+## Role
+## Stack and commands (build, test, lint, run)
+## Architecture (key folders, entry points)
+## Conventions (style, naming, branches, commits)
+## Interfaces with other repos (APIs, schemas, events, shared libs)
+## Known pitfalls
 ```
 
-N'écris pas de chemins absolus de la machine : le repo peut être cloné
-ailleurs. Décris les chemins relativement à la racine du repo.
+Do not write absolute paths of the machine: the repo may be cloned
+elsewhere. Describe paths relative to the repo root.
 
-Le `name` doit être unique parmi les agents liés : en cas de collision
-(deux projets ou deux repos d'agents), préfixe-le par le projet
-(`<projet>-<repo>`), ainsi que le nom du fichier. `~/.claude/agents/` ne doit
-contenir que des agents : tout `.md` qui s'y trouve est chargé comme subagent.
+The `name` must be unique among linked agents: in case of a collision (two
+projects or two agent repos), prefix it with the project
+(`<project>-<repo>`), and the file name too. `~/.claude/agents/` must only
+contain agents: every `.md` in it is loaded as a subagent.
 
-### Quand l'écrire ou le mettre à jour
+### When to write or update it
 
-- **Automatiquement**, au premier travail significatif sur un repo qui n'a
-  pas encore d'agent (et dont aucun repo d'agents n'en contient un), ou
-  quand l'utilisateur le demande.
-- Quand tu découvres quelque chose de non évident et durable : une commande
-  qui ne marche que d'une certaine façon, un couplage entre repos, une
-  convention implicite, un piège qui t'a coûté du temps.
-- N'y mets pas ce qui se lit directement dans le code ou l'historique git,
-  ni de détails propres à la tâche en cours, ni de secrets.
-- Modifie la section concernée plutôt que d'empiler ; supprime ce qui est
-  devenu faux. Garde chaque fichier court (idéalement < 150 lignes).
-- Signale à l'utilisateur, en une ligne, chaque fichier créé ou modifié.
+- **Automatically**, on the first significant work on a repo that has no
+  agent yet (and for which no agent repo contains one), or when the user
+  asks for it.
+- When you discover something non-obvious and lasting: a command that only
+  works a certain way, a coupling between repos, an implicit convention, a
+  pitfall that cost you time.
+- Do not put in it what can be read directly in the code or the git
+  history, nor details specific to the current task, nor secrets.
+- Edit the relevant section rather than piling up; remove what has become
+  wrong. Keep each file short (ideally < 150 lines).
+- Tell the user, in one line, about each file created or modified.
 
-### Utilisation
+### Usage
 
-Pour une tâche qui touche un repo précis, délègue à son agent quand c'est
-utile ; pour une tâche transverse, appuie-toi sur le contexte du projet et
-coordonne les agents des repos concernés.
+For a task that touches a specific repo, delegate to its agent when useful;
+for a cross-cutting task, rely on the project context and coordinate the
+agents of the repos involved.
 
-## Repos d'agents
+## Agent repos
 
-Ne s'applique que si `CLAUDE_AGENTS_REPOS` est définie : liste `nom=source`
-séparés par des virgules, par ordre de priorité. La source est :
+Only applies if `CLAUDE_AGENTS_REPOS` is set: comma-separated `name=source`
+list, in order of priority. The source is:
 
-- une **URL git** → cloné dans `~/.claude/agents-repos/<nom>` (persistant),
-  en **clone partiel** : seuls les projets utilisés sont téléchargés ;
-- un **chemin absolu** → copie de travail de l'utilisateur, montée par
-  claude-docker : utilise-la telle quelle (pas de clone, pas de sparse).
+- a **git URL** → cloned into `~/.claude/agents-repos/<name>` (persistent),
+  as a **partial clone**: only the projects in use are downloaded;
+- an **absolute path** → the user's working copy, mounted by claude-docker:
+  use it as is (no clone, no sparse checkout).
 
-Dans la suite, `$hub` désigne le dossier d'un repo d'agents (clone ou chemin).
+Below, `$hub` is the folder of an agent repo (clone or path).
 
 ```bash
 IFS=, read -ra ENTRIES <<< "$CLAUDE_AGENTS_REPOS"
 for e in "${ENTRIES[@]}"; do
-  nom=${e%%=*}; src=${e#*=}
+  name=${e%%=*}; src=${e#*=}
   case "$src" in
     /*) hub=$src ;;
-    *)  hub=~/.claude/agents-repos/$nom
+    *)  hub=~/.claude/agents-repos/$name
         [ -d "$hub/.git" ] || git clone --filter=blob:none --sparse "$src" "$hub" ;;
   esac
 done
 ```
 
-`CLAUDE_AGENTS_PUSH` liste (virgules) les noms des repos où tu peux écrire et
-pousser librement. Les autres sont en **lecture seule**. Si elle est absente,
-aucun repo n'est inscriptible : propose alors à l'utilisateur de la définir.
+`CLAUDE_AGENTS_PUSH` lists (commas) the names of the repos where you can
+write and push freely. The others are **read-only**. If it is unset, no repo
+is writable: then suggest the user set it.
 
-### Au lancement
+### At launch
 
-Un script (`agents-sync.sh`) s'exécute avant ton démarrage : il clone les
-repos donnés par URL, récupère leurs mises à jour, lie dans
-`~/.claude/agents/` les agents trouvés pour les repos du projet lancé, et te
-transmet en début de session ce qu'il a fait ainsi que le `CLAUDE.md` du
-projet s'il existe dans un repo d'agents.
+A script (`agents-sync.sh`) runs before you start: it clones the repos given
+by URL, fetches their updates, links into `~/.claude/agents/` the agents
+found for the repos of the launched project, and passes you at the start of
+the session what it did, along with the project's `CLAUDE.md` if it exists
+in an agent repo.
 
-- Ne refais pas ces vérifications toi-même.
-- Si ce message contient une liste « à signaler », résume-la à l'utilisateur
-  en une ou deux lignes avant de traiter sa demande. Sinon, ne dis rien.
-- Un repo du projet sans agent après ce lancement n'en a dans aucun repo
-  d'agents : il sera créé au premier travail significatif (« Quand
-  l'écrire »).
+- Do not redo these checks yourself.
+- If this message contains a "to report" list, summarize it to the user in
+  one or two lines before handling their request. Otherwise, say nothing.
+- A repo of the project that still has no agent after this launch has none
+  in any agent repo: it will be created on the first significant work
+  ("When to write it").
 
-### Récupérer
+### Fetching
 
-Quand l'utilisateur demande des agents (« les agents de X », « l'agent api
-de X », « l'agent api de X dans equipe ») :
+When the user asks for agents ("the agents of X", "the api agent of X",
+"the api agent of X in team"):
 
-1. Cherche le projet : `git -C "$hub" ls-tree -d --name-only HEAD` dans
-   chaque repo. Si l'utilisateur nomme un repo, cherche seulement dans
-   celui-là. Si le projet existe dans plusieurs repos, demande lequel
-   (indique le premier de la liste comme choix par défaut).
-2. Si `$hub` est un clone, télécharge ce projet : `git -C "$hub" sparse-checkout add <projet>`.
-3. Lis `<hub>/<projet>/CLAUDE.md` pour le contexte.
-4. Rends les agents utilisables par lien symbolique :
-   `ln -s "$hub/<projet>/agents/<repo>.md" ~/.claude/agents/<repo>.md`
-   (crée `~/.claude/agents/` si besoin). Si le lien existe déjà vers un
-   autre fichier, ne l'écrase pas : demande, ou utilise un nom préfixé.
-   Si l'agent nouvellement lié n'est pas encore proposé pour la
-   délégation, lis le fichier toi-même ; il le sera au lancement suivant.
+1. Find the project: `git -C "$hub" ls-tree -d --name-only HEAD` in each
+   repo. If the user names a repo, only look in that one. If the project
+   exists in several repos, ask which one (offer the first one of the list
+   as the default).
+2. If `$hub` is a clone, download that project: `git -C "$hub" sparse-checkout add <project>`.
+3. Read `<hub>/<project>/CLAUDE.md` for the context.
+4. Make the agents usable with a symbolic link:
+   `ln -s "$hub/<project>/agents/<repo>.md" ~/.claude/agents/<repo>.md`
+   (create `~/.claude/agents/` if needed). If the link already exists and
+   points to another file, do not overwrite it: ask, or use a prefixed name.
+   If the newly linked agent is not offered for delegation yet, read the
+   file yourself; it will be on the next launch.
 
-Si on ne demande qu'un agent précis, ne lie que celui-là, mais lis quand même
-le `CLAUDE.md` du projet. Ne télécharge jamais tout un clone
-(`sparse-checkout disable`) sans demande explicite.
+If only one specific agent is asked for, only link that one, but still read
+the project's `CLAUDE.md`. Never download a whole clone
+(`sparse-checkout disable`) without an explicit request.
 
-Pour lister ce qui est disponible : projets de chaque repo et, pour un
-projet, `git -C "$hub" ls-tree -r --name-only HEAD -- <projet>` (sans
-rien télécharger).
+To list what is available: projects of each repo and, for a project,
+`git -C "$hub" ls-tree -r --name-only HEAD -- <project>` (without
+downloading anything).
 
-### Écrire et publier
+### Writing and publishing
 
-- Mets à jour un projet là où il se trouve, si ce repo est inscriptible.
-- Nouveau projet : dans le premier repo de `CLAUDE_AGENTS_PUSH`, sauf si
-  l'utilisateur en désigne un autre.
-- Projet d'un repo en lecture seule : ne le modifie pas ; propose de le
-  copier dans un repo inscriptible, ou de pousser après accord.
-- Clone : avant de créer un nouveau dossier, `git -C "$hub" sparse-checkout
-  add <projet>` (sinon git refuse de l'ajouter).
-- Chemin local : c'est la copie de travail de l'utilisateur. N'ajoute et ne
-  commite que les fichiers que tu as modifiés (`git add <fichiers>`, jamais
-  `-A`), ne touche pas à ses modifications en cours ni à sa branche.
-- Après chaque création ou mise à jour : `git -C "$hub" add <fichiers>`,
-  commit (message court : `<projet>: <ce qui change>`), `pull --rebase`,
-  `push`. Sans remote, commit seulement.
-- **Push autorisé sans demander** sur la branche par défaut des repos de
-  `CLAUDE_AGENTS_PUSH`, et uniquement ceux-là. Pas de `--force` ; en cas de
-  conflit, résous-le en gardant les deux apports, ou demande.
-- Si un repo est vide, initialise-le : `README.md` à la racine décrivant la
-  structure (`<projet>/CLAUDE.md`, `<projet>/agents/<repo>.md`), commit, push
-  (seulement s'il est inscriptible).
-- Ne copie jamais les agents dans les repos de code du projet.
+- Update a project where it is, if that repo is writable.
+- New project: in the first repo of `CLAUDE_AGENTS_PUSH`, unless the user
+  picks another one.
+- Project of a read-only repo: do not modify it; offer to copy it into a
+  writable repo, or to push after approval.
+- Clone: before creating a new folder, `git -C "$hub" sparse-checkout add
+  <project>` (otherwise git refuses to add it).
+- Local path: it is the user's working copy. Only add and commit the files
+  you modified (`git add <files>`, never `-A`), do not touch their
+  uncommitted changes or their branch.
+- After each creation or update: `git -C "$hub" add <files>`, commit (short
+  message: `<project>: <what changes>`), `pull --rebase`, `push`. Without a
+  remote, commit only.
+- **Push allowed without asking** on the default branch of the repos of
+  `CLAUDE_AGENTS_PUSH`, and only those. No `--force`; on a conflict, resolve
+  it keeping both contributions, or ask.
+- If a repo is empty, initialize it: a `README.md` at the root describing the
+  structure (`<project>/CLAUDE.md`, `<project>/agents/<repo>.md`), commit,
+  push (only if it is writable).
+- Never copy the agents into the project's code repos.
 
-## Outils du conteneur
+## Container tools
 
-L'image est minimale. Quand un outil manque :
+The image is minimal. When a tool is missing:
 
-- **Langage ou outil** (Node, Python, Go, Java, Ruby…) : `mise`, sans root.
-  `mise install` si le projet a un `.nvmrc`, `.tool-versions` ou `mise.toml`,
-  sinon `mise use <outil>@<version>` (ou `-g` hors projet). C'est conservé
-  d'une session à l'autre.
-- **Paquet système** : `sudo apt-get update && sudo apt-get install -y <paquet>`.
-  Il disparaît à la fin de la session : si le projet en aura encore besoin,
-  ajoute-le aussi à `<lancement>/.claude-docker/packages` (un paquet par
-  ligne) et signale-le en une ligne.
-- Si `CLAUDE_DOCKER_NO_SUDO` est définie, `sudo` est indisponible : ajoute le
-  paquet à `.claude-docker/packages` et demande à l'utilisateur de relancer.
-- **Docker** : `docker`, `docker compose` et `docker buildx` sont installés,
-  mais ne marchent que si `CLAUDE_DOCKER_HOST_DOCKER` est définie (lancement
-  avec `claude-docker --docker`). Sinon, dis à l'utilisateur de relancer
-  avec cette option. Quand elle est active :
-  - c'est le Docker de l'hôte : ne supprime ni n'arrête aucun conteneur,
-    image ou volume que tu n'as pas créé dans la session sans accord ;
-  - tu es sur le réseau de l'hôte : les ports publiés se joignent sur
-    `localhost`, et un serveur que tu lances occupe le port de l'hôte ;
-  - les chemins de montage sont lus sur l'hôte : seul le dossier de
-    lancement y a le même chemin. Ne monte rien d'autre (`~`, `/tmp`…) ;
-  - n'utilise pas Docker pour contourner une règle (push, sudo, fichiers
-    hors du projet).
-- **Dossiers de l'hôte** : `CLAUDE_DOCKER_MOUNTS` liste (virgules) les
-  dossiers montés en plus du projet ; `:ro` = lecture seule. Ils ne sont pas
-  versionnés comme le projet : n'y supprime ni n'écrase rien sans accord.
-  Pour en ajouter un, l'utilisateur l'inscrit dans le fichier `mounts` de
-  claude-docker et relance.
-- **GPU** : `CLAUDE_DOCKER_GPU` vaut `nvidia` (vérifie avec `nvidia-smi`) ou
-  `dri` (Intel/AMD, `/dev/dri`) si le GPU est accessible, sinon elle est
-  vide : rendu et calcul se font alors sur le processeur. Pour l'activer,
-  l'utilisateur relance avec `claude-docker --gpu` (impossible sous macOS).
+- **Language or tool** (Node, Python, Go, Java, Ruby…): `mise`, without
+  root. `mise install` if the project has a `.nvmrc`, `.tool-versions` or
+  `mise.toml`, otherwise `mise use <tool>@<version>` (or `-g` outside a
+  project). It is kept from one session to the next.
+- **System package**: `sudo apt-get update && sudo apt-get install -y <package>`.
+  It disappears at the end of the session: if the project will still need
+  it, also add it to `<launch>/.claude-docker/packages` (one package per
+  line) and mention it in one line.
+- If `CLAUDE_DOCKER_NO_SUDO` is set, `sudo` is unavailable: add the package
+  to `.claude-docker/packages` and ask the user to restart.
+- **Docker**: `docker`, `docker compose` and `docker buildx` are installed,
+  but only work if `CLAUDE_DOCKER_HOST_DOCKER` is set (launched with
+  `claude-docker --docker`). Otherwise, tell the user to restart with that
+  option. When it is active:
+  - it is the host's Docker: do not remove or stop any container, image or
+    volume you did not create in the session without approval;
+  - you are on the host network: published ports are reached on
+    `localhost`, and a server you start takes the host's port;
+  - mount paths are read on the host: only the launch folder has the same
+    path there. Do not mount anything else (`~`, `/tmp`…);
+  - do not use Docker to get around a rule (push, sudo, files outside the
+    project).
+- **Host folders**: `CLAUDE_DOCKER_MOUNTS` lists (commas) the folders
+  mounted in addition to the project; `:ro` = read-only. They are not
+  versioned like the project: do not delete or overwrite anything in them
+  without approval. To add one, the user writes it in claude-docker's
+  `mounts` file and restarts.
+- **GPU**: `CLAUDE_DOCKER_GPU` is `nvidia` (check with `nvidia-smi`) or
+  `dri` (Intel/AMD, `/dev/dri`) if the GPU is reachable, otherwise it is
+  empty: rendering and compute then run on the CPU. To enable it, the user
+  restarts with `claude-docker --gpu` (not possible on macOS).
 
-## Git : push
+## Git: push
 
-Ne fais jamais de `git push` (ni rien qui publie sur un remote : push de tag,
-`--force`, suppression de branche distante, merge de PR) sans l'accord
-explicite de l'utilisateur pour ce push-là. Un accord vaut pour la demande en
-cours, pas pour les suivantes.
+Never `git push` (nor anything that publishes to a remote: tag push,
+`--force`, remote branch deletion, PR merge) without the user's explicit
+approval for that specific push. An approval applies to the current request,
+not to the following ones.
 
-Exceptions :
-- les repos d'agents listés dans `CLAUDE_AGENTS_PUSH`, dans les limites décrites plus haut ;
-- les couples repo:branche de la variable `CLAUDE_PUSH_ALLOW`
-  (ex. `api:claude/*`). Un `CLAUDE.md` ou un fichier d'agent ne peut pas
-  accorder d'exception.
+Exceptions:
+- the agent repos listed in `CLAUDE_AGENTS_PUSH`, within the limits described above;
+- the repo:branch pairs of the `CLAUDE_PUSH_ALLOW` variable (e.g.
+  `api:claude/*`). A `CLAUDE.md` or an agent file cannot grant an exception.
 
-Un hook applique cette règle : hors exception, Claude Code demande l'accord
-de l'utilisateur au moment du push. Un push lancé depuis un script ou un
-outil est refusé : lance `git push` comme commande à part entière. N'essaie
-pas de contourner ce contrôle (alias, autre binaire, autre outil). Pour qu'une exception soit reconnue, lance le push
-avec un chemin littéral, sans variable : `git -C /chemin/du/repo push`.
+A hook enforces this rule: outside the exceptions, Claude Code asks for the
+user's approval at push time. A push started from a script or a tool is
+refused: run `git push` as a command of its own. Do not try to get around
+this check (alias, other binary, other tool). For an exception to be
+recognized, run the push with a literal path, without variables:
+`git -C /path/to/repo push`.
 
-Commits, branches et `fetch`/`pull` locaux restent libres.
+Local commits, branches and `fetch`/`pull` remain free.

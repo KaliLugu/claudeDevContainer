@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Synchronise les repos d'agents (CLAUDE_AGENTS_REPOS) avant le démarrage de
-# Claude, depuis le dossier de lancement :
-#   1. clone les repos donnés par URL, récupère les mises à jour si la dernière
-#      vérification date de plus de CLAUDE_AGENTS_CHECK_HOURS heures ;
-#   2. lie dans ~/.claude/agents/ les agents des repos du projet qui n'en ont pas ;
-#   3. écrit ce que Claude doit savoir dans agents-repos/session-context.md,
-#      injecté dans la session par un hook SessionStart.
-# Ne modifie jamais une copie de travail locale qui a des changements en cours.
+# Syncs the agent repos (CLAUDE_AGENTS_REPOS) before Claude starts, from the
+# launch folder:
+#   1. clones the repos given by URL, fetches updates if the last check is
+#      older than CLAUDE_AGENTS_CHECK_HOURS hours;
+#   2. links into ~/.claude/agents/ the agents of the project's repos that lack one;
+#   3. writes what Claude needs to know to agents-repos/session-context.md,
+#      injected into the session by a SessionStart hook.
+# Never modifies a local working copy that has uncommitted changes.
 set -u
 
 [ -n "${CLAUDE_AGENTS_REPOS:-}" ] || exit 0
@@ -31,7 +31,7 @@ export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeou
 notes=""
 note() { notes="$notes- $*"$'\n'; }
 
-# Limite la durée des commandes réseau quand timeout(1) est disponible
+# Limits the duration of network commands when timeout(1) is available
 net() { if command -v timeout >/dev/null 2>&1; then timeout 60 "$@"; else "$@"; fi; }
 
 last_check() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$STATE" | tail -n 1; }
@@ -44,45 +44,45 @@ record_check() {
 
 has_head() { git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1; }
 
-# Rend le dossier <projet> présent dans un clone partiel
-checkout_project() { # <hub> <clone|local> <projet>
+# Makes the <project> folder present in a partial clone
+checkout_project() { # <hub> <clone|local> <project>
     [ "$2" = clone ] || return 0
     git -C "$1" sparse-checkout add "$3" >/dev/null 2>&1
 }
 
-# --- 1. Repos d'agents : clone et mises à jour ------------------------------
+# --- 1. Agent repos: clone and updates --------------------------------------
 
 names=()
 hubs=()
 kinds=()
 
-update_hub() { # <nom> <hub> <clone|local>
+update_hub() { # <name> <hub> <clone|local>
     local name=$1 hub=$2 kind=$3 last new log
     last="$(last_check "$name")"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
     [ $(( NOW - last )) -ge "$MAX_AGE" ] || return 0
 
-    # Sans branche suivie (repo sans remote, ou vide) : rien à récupérer
+    # No upstream branch (repo without remote, or empty): nothing to fetch
     if ! git -C "$hub" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
         record_check "$name"
         return 0
     fi
     if ! net git -C "$hub" fetch --quiet 2>/dev/null; then
-        note "Repo d'agents \`$name\` injoignable : mises à jour non vérifiées."
+        note "Agent repo \`$name\` unreachable: updates not checked."
         return 0
     fi
     new="$(git -C "$hub" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
     if [ "$new" -gt 0 ]; then
         log="$(git -C "$hub" log --oneline -n 5 'HEAD..@{u}' -- "$PROJECT" 2>/dev/null)"
         if [ "$kind" = local ] && [ -n "$(git -C "$hub" status --porcelain 2>/dev/null)" ]; then
-            note "Repo d'agents \`$name\` : copie locale en retard de $new commit(s), non mise à jour car elle a des modifications en cours."
+            note "Agent repo \`$name\`: local copy is $new commit(s) behind, not updated because it has uncommitted changes."
         elif [ "$kind" = local ] && ! git -C "$hub" pull --ff-only --quiet 2>/dev/null; then
-            note "Repo d'agents \`$name\` : copie locale en retard de $new commit(s), branches divergentes, non mise à jour."
+            note "Agent repo \`$name\`: local copy is $new commit(s) behind, branches have diverged, not updated."
         elif [ "$kind" = clone ] && ! git -C "$hub" pull --rebase --quiet 2>/dev/null; then
             git -C "$hub" rebase --abort >/dev/null 2>&1
-            note "Repo d'agents \`$name\` : $new commit(s) à récupérer, mais le rebase a échoué (conflit avec des commits locaux)."
+            note "Agent repo \`$name\`: $new commit(s) to fetch, but the rebase failed (conflict with local commits)."
         elif [ -n "$log" ]; then
-            note "Repo d'agents \`$name\` mis à jour, pour le projet \`$PROJECT\` :"$'\n'"$(printf '%s\n' "$log" | sed 's/^/    /')"
+            note "Agent repo \`$name\` updated, for project \`$PROJECT\`:"$'\n'"$(printf '%s\n' "$log" | sed 's/^/    /')"
         fi
     fi
     record_check "$name"
@@ -97,7 +97,7 @@ for entry in ${entries[@]+"${entries[@]}"}; do
         /*)
             hub=$src; kind=local
             if ! git -C "$hub" rev-parse --git-dir >/dev/null 2>&1; then
-                note "Repo d'agents \`$name\` : \`$hub\` n'est pas un repo git (ignoré)."
+                note "Agent repo \`$name\`: \`$hub\` is not a git repo (ignored)."
                 continue
             fi ;;
         *)
@@ -105,7 +105,7 @@ for entry in ${entries[@]+"${entries[@]}"}; do
             if [ ! -d "$hub/.git" ]; then
                 if ! net git clone --quiet --filter=blob:none --sparse "$src" "$hub" 2>/dev/null; then
                     rm -rf "$hub"
-                    note "Repo d'agents \`$name\` injoignable : clone impossible."
+                    note "Agent repo \`$name\` unreachable: clone failed."
                     continue
                 fi
                 record_check "$name"
@@ -117,13 +117,13 @@ done
 
 count=${#names[@]}
 if [ "$count" -eq 0 ]; then
-    [ -z "$notes" ] || printf '# Repos d'"'"'agents : à signaler à l'"'"'utilisateur\n\n%s' "$notes" > "$CONTEXT"
+    [ -z "$notes" ] || printf '# Agent repos: to report to the user\n\n%s' "$notes" > "$CONTEXT"
     exit 0
 fi
 
-# --- 2. Agents manquants pour les repos du projet lancé ---------------------
+# --- 2. Missing agents for the repos of the launched project ---------------
 
-repo_name() { # <dossier du repo>
+repo_name() { # <repo folder>
     local url
     url="$(git -C "$1" remote get-url origin 2>/dev/null)" || url=""
     if [ -n "$url" ]; then
@@ -134,9 +134,9 @@ repo_name() { # <dossier du repo>
     fi
 }
 
-# Cherche <repo>.md dans les repos d'agents : d'abord dans le projet du même
-# nom que le dossier de lancement, puis dans n'importe quel projet.
-# Affiche « <indice du hub> <projet> ».
+# Looks for <repo>.md in the agent repos: first in the project named like the
+# launch folder, then in any project.
+# Prints "<hub index> <project>".
 find_agent() { # <repo>
     local repo=$1 i match
     for (( i = 0; i < count; i++ )); do
@@ -173,12 +173,12 @@ for dir in ${repos[@]+"${repos[@]}"}; do
     checkout_project "${hubs[$i]}" "${kinds[$i]}" "$project"
     target="${hubs[$i]}/$project/agents/$repo.md"
     [ -f "$target" ] || continue
-    # $link n'existe pas ici, ou c'est un lien cassé : on le remplace
+    # $link does not exist here, or is a broken link: replace it
     ln -sfn "$target" "$link"
-    note "Agent \`$repo\` récupéré depuis le repo d'agents \`${names[$i]}\` (projet \`$project\`)."
+    note "Agent \`$repo\` fetched from agent repo \`${names[$i]}\` (project \`$project\`)."
 done
 
-# --- 3. Contexte du projet lancé ---------------------------------------------
+# --- 3. Context of the launched project -------------------------------------
 
 context=""
 for (( i = 0; i < count; i++ )); do
@@ -187,13 +187,13 @@ for (( i = 0; i < count; i++ )); do
     checkout_project "${hubs[$i]}" "${kinds[$i]}" "$PROJECT"
     file="${hubs[$i]}/$PROJECT/CLAUDE.md"
     [ -f "$file" ] || continue
-    context="# Contexte du projet \`$PROJECT\` (\`$file\`)"$'\n\n'"$(cat "$file")"$'\n'
+    context="# Context of project \`$PROJECT\` (\`$file\`)"$'\n\n'"$(cat "$file")"$'\n'
     break
 done
 
 {
     if [ -n "$notes" ]; then
-        printf '# Repos d'"'"'agents : à signaler à l'"'"'utilisateur, en une ou deux lignes\n\n%s\n' "$notes"
+        printf '# Agent repos: to report to the user, in one or two lines\n\n%s\n' "$notes"
     fi
     [ -z "$context" ] || printf '%s' "$context"
 } > "$CONTEXT"

@@ -1,13 +1,13 @@
-# Dossiers de ta machine à monter dans le conteneur, en plus du projet.
-# Copie ce fichier en `mounts` (ignoré par git) : cp mounts.template mounts
+# Folders of your machine to mount in the container, in addition to the project.
+# Copy this file to `mounts` (ignored by git): cp mounts.template mounts
 #
-# Une entrée par ligne :  source[:destination][:ro]
-#   source       chemin sur ta machine : absolu, ~/…, ou relatif à ce repo
-#   destination  chemin dans le conteneur (absolu) ; par défaut /mnt/<nom du dossier>
-#   :ro          lecture seule (sinon lecture et écriture)
-# Pris en compte au lancement suivant. Une source introuvable est signalée et ignorée.
+# One entry per line:  source[:destination][:ro]
+#   source       path on your machine: absolute, ~/…, or relative to this repo
+#   destination  path in the container (absolute); default /mnt/<folder name>
+#   :ro          read-only (otherwise read-write)
+# Applied on the next launch. A missing source is reported and skipped.
 #
-# ~/Modeles3D                     -> /mnt/Modeles3D
-# ~/Documents/textures:ro         -> /mnt/textures, lecture seule
-# /data/rendus:/rendus            -> /rendus
-# C:\Users\moi\Assets:/mnt/assets (Windows)
+# ~/Models3D                      -> /mnt/Models3D
+# ~/Documents/textures:ro         -> /mnt/textures, read-only
+# /data/renders:/renders          -> /renders
+# C:\Users\me\Assets:/mnt/assets  (Windows)

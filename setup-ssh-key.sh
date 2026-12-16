@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Crée une clé SSH dédiée à Claude, montée dans le conteneur comme ~/.ssh.
-# La clé reste dans ssh/ (ignoré par git) : ta propre clé n'est jamais exposée.
-# Relançable sans risque : une clé existante n'est pas écrasée.
+# Creates an SSH key dedicated to Claude, mounted in the container as ~/.ssh.
+# The key stays in ssh/ (ignored by git): your own key is never exposed.
+# Safe to run again: an existing key is not overwritten.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -12,12 +12,12 @@ mkdir -p "$SSH_DIR"
 chmod 700 "$SSH_DIR"
 
 if [[ -f "$KEY" ]]; then
-    echo "Clé déjà présente : $KEY"
+    echo "Key already exists: $KEY"
 else
-    # Sans passphrase : Claude ne peut pas la saisir. Limite donc les droits
-    # de cette clé côté forge (voir README).
+    # No passphrase: Claude cannot type it. So keep this key's rights on the
+    # forge to a minimum (see README).
     ssh-keygen -t ed25519 -N "" -C "claude-docker@$(hostname)" -f "$KEY" >/dev/null
-    echo "Clé créée : $KEY"
+    echo "Key created: $KEY"
 fi
 
 if [[ ! -f "$SSH_DIR/config" ]]; then
@@ -25,9 +25,9 @@ if [[ ! -f "$SSH_DIR/config" ]]; then
 Host *
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
-    # Accepte l'empreinte d'un hôte inconnu à la première connexion,
-    # refuse ensuite tout changement. ~/.ssh est en lecture seule : les
-    # empreintes vont dans le volume de config.
+    # Accepts an unknown host's fingerprint on first connection, then
+    # refuses any change. ~/.ssh is read-only: fingerprints go to the config
+    # volume.
     StrictHostKeyChecking accept-new
     UserKnownHostsFile ~/.claude/ssh_known_hosts ~/.ssh/known_hosts
 CONF
@@ -35,16 +35,16 @@ fi
 touch "$SSH_DIR/known_hosts"
 chmod 600 "$KEY" "$SSH_DIR/config" "$SSH_DIR/known_hosts"
 
-cat <<EOF
+cat <<MSG
 
-Clé publique à ajouter sur ta forge (GitHub, GitLab…) :
+Public key to add on your forge (GitHub, GitLab…):
 
 $(cat "$KEY.pub")
 
-  - Deploy key d'un repo (recommandé) : Settings → Deploy keys,
-    sans cocher « Allow write access » si Claude n'a pas à pousser.
-  - Ou clé de compte : Settings → SSH and GPG keys (accès à tous tes repos).
+  - Deploy key of a repo (recommended): Settings → Deploy keys,
+    leave "Allow write access" unchecked if Claude does not need to push.
+  - Or account key: Settings → SSH and GPG keys (access to all your repos).
 
-Elle sera montée dans le conteneur au prochain lancement de claude-docker.
-Test depuis le conteneur : ssh -T git@github.com
-EOF
+It will be mounted in the container the next time claude-docker starts.
+Test from the container: ssh -T git@github.com
+MSG

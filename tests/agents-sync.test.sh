@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests de agents-sync.sh, avec des repos git locaux à la place d'une forge.
-# Usage : tests/agents-sync.test.sh       (nécessite git)
+# Tests of agents-sync.sh, with local git repos instead of a forge.
+# Usage: tests/agents-sync.test.sh       (requires git)
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,121 +17,121 @@ git config --global user.email test@example.com
 git config --global init.defaultBranch main
 git config --global protocol.file.allow always
 
-# Dans le conteneur, git refuse les push : la préparation des dépôts de test
-# passe par le vrai git.
+# In the container, git refuses pushes: setting up the test repositories goes
+# through the real git.
 REAL_GIT=git
 [ -x /usr/lib/git-core/git ] && REAL_GIT=/usr/lib/git-core/git
 
 fail=0
 n=0
-ok() { # <description> <commande...>
+ok() { # <description> <command...>
     local what=$1; shift
     n=$((n + 1))
     if ! "$@" >/dev/null 2>&1; then
         fail=$((fail + 1))
-        echo "ÉCHEC  $what"
+        echo "FAIL  $what"
     fi
 }
 no() { local what=$1; shift; ok "$what" not "$@"; }
 not() { ! "$@"; }
 contains() { grep -qF -- "$2" "$1"; }
 
-commit_file() { # <repo> <fichier> <contenu>
+commit_file() { # <repo> <file> <content>
     mkdir -p "$(dirname "$1/$2")"
     printf '%s\n' "$3" > "$1/$2"
     git -C "$1" add "$2" && git -C "$1" commit -q -m "$2"
 }
 
-# Une « forge » : repo d'agents d'équipe, avec deux projets
+# A "forge": team agent repo, with two projects
 git init -q "$TMP/forge-src"
-commit_file "$TMP/forge-src" plateforme/CLAUDE.md "Carte de la plateforme"
-commit_file "$TMP/forge-src" plateforme/agents/api.md "agent api (équipe)"
-commit_file "$TMP/forge-src" autre/agents/front.md "agent front (autre projet)"
-commit_file "$TMP/forge-src" autre/agents/inutile.md "agent non lié"
+commit_file "$TMP/forge-src" platform/CLAUDE.md "Map of the platform"
+commit_file "$TMP/forge-src" platform/agents/api.md "api agent (team)"
+commit_file "$TMP/forge-src" other/agents/front.md "front agent (other project)"
+commit_file "$TMP/forge-src" other/agents/unused.md "unrelated agent"
 git clone -q --bare "$TMP/forge-src" "$TMP/forge.git"
 git -C "$TMP/forge-src" remote add origin "$TMP/forge.git"
 
-# Un repo d'agents perso : copie de travail locale, prioritaire
-git init -q "$TMP/perso-src"
-commit_file "$TMP/perso-src" plateforme/agents/infra.md "agent infra (perso)"
-git clone -q --bare "$TMP/perso-src" "$TMP/perso.git"
-git clone -q "$TMP/perso.git" "$TMP/perso"
+# A personal agent repo: local working copy, higher priority
+git init -q "$TMP/personal-src"
+commit_file "$TMP/personal-src" platform/agents/infra.md "infra agent (personal)"
+git clone -q --bare "$TMP/personal-src" "$TMP/personal.git"
+git clone -q "$TMP/personal.git" "$TMP/personal"
 
-# Le projet lancé : multirepo api + front + infra + sans-agent
-P="$TMP/plateforme"
-for r in api front infra sans-agent; do
+# The launched project: multirepo api + front + infra + no-agent
+P="$TMP/platform"
+for r in api front infra no-agent; do
     git init -q "$P/$r"
     git -C "$P/$r" remote add origin "git@example.com:acme/$r.git"
 done
-mkdir -p "$P/pas-un-repo"
+mkdir -p "$P/not-a-repo"
 
-export CLAUDE_AGENTS_REPOS="perso=$TMP/perso,equipe=file://$TMP/forge.git,casse=file://$TMP/absent.git"
+export CLAUDE_AGENTS_REPOS="personal=$TMP/personal,team=file://$TMP/forge.git,broken=file://$TMP/missing.git"
 A="$HOME/.claude/agents"
 CTX="$HOME/.claude/agents-repos/session-context.md"
 run() { (cd "$P" && bash "$SYNC"); }
 
-# --- Premier lancement
-ok "le script se termine sans erreur" run
-ok "clone du repo equipe" test -d "$HOME/.claude/agents-repos/equipe/.git"
-ok "agent api lié (projet du même nom)" contains "$A/api.md" "agent api (équipe)"
-ok "agent front lié (autre projet)" contains "$A/front.md" "agent front"
-ok "agent infra lié (copie locale)" contains "$A/infra.md" "agent infra (perso)"
-no "pas de lien pour un repo sans agent" test -e "$A/sans-agent.md"
-no "les agents non demandés ne sont pas liés" test -e "$A/inutile.md"
-ok "contexte du projet transmis" contains "$CTX" "Carte de la plateforme"
-ok "agents récupérés signalés" contains "$CTX" 'Agent `api` récupéré'
-ok "repo injoignable signalé" contains "$CTX" '`casse` injoignable'
-no "repo injoignable non cloné" test -d "$HOME/.claude/agents-repos/casse"
+# --- First launch
+ok "the script ends without error" run
+ok "team repo cloned" test -d "$HOME/.claude/agents-repos/team/.git"
+ok "api agent linked (project of the same name)" contains "$A/api.md" "api agent (team)"
+ok "front agent linked (other project)" contains "$A/front.md" "front agent"
+ok "infra agent linked (local copy)" contains "$A/infra.md" "infra agent (personal)"
+no "no link for a repo without agent" test -e "$A/no-agent.md"
+no "agents not asked for are not linked" test -e "$A/unused.md"
+ok "project context passed on" contains "$CTX" "Map of the platform"
+ok "fetched agents reported" contains "$CTX" 'Agent `api` fetched'
+ok "unreachable repo reported" contains "$CTX" '`broken` unreachable'
+no "unreachable repo not cloned" test -d "$HOME/.claude/agents-repos/broken"
 
-# --- Deuxième lancement : rien de nouveau
-ok "deuxième lancement" run
-no "rien à signaler pour les agents déjà liés" contains "$CTX" "récupéré"
-ok "le contexte est toujours transmis" contains "$CTX" "Carte de la plateforme"
+# --- Second launch: nothing new
+ok "second launch" run
+no "nothing to report for already linked agents" contains "$CTX" "fetched"
+ok "the context is still passed on" contains "$CTX" "Map of the platform"
 
-# --- Mise à jour côté forge, vérification récente : pas de fetch
-commit_file "$TMP/forge-src" plateforme/agents/api.md "agent api v2"
+# --- Update on the forge, recent check: no fetch
+commit_file "$TMP/forge-src" platform/agents/api.md "api agent v2"
 "$REAL_GIT" -C "$TMP/forge-src" push -q origin main
-ok "lancement dans le délai" run
-ok "pas de mise à jour avant le délai" contains "$A/api.md" "agent api (équipe)"
+ok "launch within the delay" run
+ok "no update before the delay" contains "$A/api.md" "api agent (team)"
 
-# --- Délai dépassé : mise à jour récupérée et résumée
+# --- Delay exceeded: update fetched and summarized
 export CLAUDE_AGENTS_CHECK_HOURS=0
-ok "lancement après le délai" run
-ok "mise à jour récupérée" contains "$A/api.md" "agent api v2"
-ok "mise à jour résumée" contains "$CTX" '`equipe` mis à jour'
+ok "launch after the delay" run
+ok "update fetched" contains "$A/api.md" "api agent v2"
+ok "update summarized" contains "$CTX" '`team` updated'
 
-# --- Copie locale avec modifications en cours : jamais touchée
-git clone -q "$TMP/perso.git" "$TMP/perso-autre"
-commit_file "$TMP/perso-autre" plateforme/agents/infra.md "agent infra v2"
-"$REAL_GIT" -C "$TMP/perso-autre" push -q origin main
-echo "brouillon" > "$TMP/perso/brouillon.md"
-ok "lancement avec copie locale modifiée" run
-ok "copie locale non avancée" contains "$TMP/perso/plateforme/agents/infra.md" "agent infra (perso)"
-ok "brouillon conservé" contains "$TMP/perso/brouillon.md" "brouillon"
-ok "retard signalé" contains "$CTX" "modifications en cours"
-rm "$TMP/perso/brouillon.md"
-ok "lancement avec copie locale propre" run
-ok "copie locale avancée" contains "$TMP/perso/plateforme/agents/infra.md" "agent infra v2"
+# --- Local copy with uncommitted changes: never touched
+git clone -q "$TMP/personal.git" "$TMP/personal-other"
+commit_file "$TMP/personal-other" platform/agents/infra.md "infra agent v2"
+"$REAL_GIT" -C "$TMP/personal-other" push -q origin main
+echo "draft" > "$TMP/personal/draft.md"
+ok "launch with a modified local copy" run
+ok "local copy not moved forward" contains "$TMP/personal/platform/agents/infra.md" "infra agent (personal)"
+ok "draft kept" contains "$TMP/personal/draft.md" "draft"
+ok "delay reported" contains "$CTX" "uncommitted changes"
+rm "$TMP/personal/draft.md"
+ok "launch with a clean local copy" run
+ok "local copy moved forward" contains "$TMP/personal/platform/agents/infra.md" "infra agent v2"
 
-# --- Un agent local au projet a priorité, un lien cassé est réparé
+# --- An agent local to the project has priority, a broken link is repaired
 rm "$A/front.md" && mkdir -p "$P/.claude/agents" && echo local > "$P/.claude/agents/front.md"
-ln -sfn "$TMP/nulle-part.md" "$A/api.md"
-ok "lancement avec agent local et lien cassé" run
-no "agent local : pas de lien" test -e "$A/front.md"
-ok "lien cassé réparé" contains "$A/api.md" "agent api v2"
+ln -sfn "$TMP/nowhere.md" "$A/api.md"
+ok "launch with a local agent and a broken link" run
+no "local agent: no link" test -e "$A/front.md"
+ok "broken link repaired" contains "$A/api.md" "api agent v2"
 
-# --- Mono-repo, et absence de CLAUDE_AGENTS_REPOS
+# --- Mono-repo, and no CLAUDE_AGENTS_REPOS
 rm -f "$A"/*.md
-ok "lancement en mono-repo" sh -c "cd '$P/api' && bash '$SYNC'"
-ok "mono-repo : agent lié depuis un autre projet" contains "$A/api.md" "agent api v2"
+ok "mono-repo launch" sh -c "cd '$P/api' && bash '$SYNC'"
+ok "mono-repo: agent linked from another project" contains "$A/api.md" "api agent v2"
 unset CLAUDE_AGENTS_REPOS
 rm -f "$CTX"
-ok "sans repos d'agents : ne fait rien" run
-no "sans repos d'agents : pas de contexte" test -e "$CTX"
+ok "without agent repos: does nothing" run
+no "without agent repos: no context" test -e "$CTX"
 
 if [ "$fail" -gt 0 ]; then
-    echo "agents-sync : $fail échec(s) sur $n"
-    [ -f "$CTX" ] && { echo "--- dernier contexte :"; cat "$CTX"; }
+    echo "agents-sync: $fail failure(s) out of $n"
+    [ -f "$CTX" ] && { echo "--- last context:"; cat "$CTX"; }
     exit 1
 fi
-echo "agents-sync : $n vérifications OK"
+echo "agents-sync: $n checks OK"
