@@ -45,6 +45,8 @@ jobs:
         run: /bin/bash -n bin/claude-docker
       - name: Hook de push
         run: /bin/bash tests/push-guard.test.sh
+      - name: Lanceur (sans Docker)
+        run: /bin/bash tests/launcher.test.sh
       - name: Synchro des agents
         run: /bin/bash tests/agents-sync.test.sh
 

@@ -4,6 +4,19 @@ Ce qui change pour ceux qui utilisent claude-docker, du plus récent au plus
 ancien. Les changements de comportement, ceux qui demandent une action ou
 peuvent surprendre après un `git pull`, sont en tête de chaque entrée.
 
+## 2026-12-16
+
+### Nouveautés
+
+- **Dossiers supplémentaires** : le fichier `mounts` de ce repo (modèle :
+  `mounts.template`) liste des dossiers de ta machine à monter dans le
+  conteneur, en `/mnt/<nom>` par défaut ou à l'endroit choisi, en lecture
+  seule avec `:ro`. Voir « Dossiers supplémentaires » dans le README.
+- **`claude-docker --gpu`** (ou `CLAUDE_DOCKER_GPU` dans `.env`) : accès au
+  GPU, pour le rendu 3D ou le calcul. NVIDIA (Linux avec NVIDIA Container
+  Toolkit, Windows avec Docker Desktop WSL2), ou Intel/AMD avec
+  `--gpu=dri` sous Linux. Sans effet sous macOS. Voir « GPU » dans le README.
+
 ## 2026-12-04
 
 ### Changements de comportement

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lance Claude Code dans le conteneur, avec le dossier courant comme projet.
-# Usage : claude-docker [--rebuild] [--no-sudo] [--docker] [arguments passés à claude...]
+# Usage : claude-docker [--rebuild] [--no-sudo] [--docker] [--gpu[=all|dri|0,1]] [arguments passés à claude...]
 #         claude-docker --clean
 set -euo pipefail
 
@@ -15,6 +15,8 @@ while [[ $# -gt 0 ]]; do
         --rebuild) REBUILD=1 ;;
         --no-sudo) NO_SUDO=1 ;;
         --docker) HOST_DOCKER=1 ;;
+        --gpu) GPU=all ;;
+        --gpu=*) GPU="${1#--gpu=}" ;;
         --clean) CLEAN=1 ;;
         *) break ;;
     esac
@@ -183,6 +185,54 @@ else
     done
 fi
 
+# Dossiers de l'hôte à monter (fichier mounts de ce repo) : une entrée par
+# ligne, source[:destination][:ro]. Destination par défaut : /mnt/<nom>.
+# Le fichier est hors du projet : Claude ne peut pas s'ajouter de montage.
+MOUNTS_FILE="${CLAUDE_DOCKER_MOUNTS_FILE:-$REPO_DIR/mounts}"
+mounted=""
+if [[ -f "$MOUNTS_FILE" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        line="${line%%[[:space:]]#*}"
+        line="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+        [[ -z "$line" ]] && continue
+        mode=""
+        case "$line" in
+            *:ro) mode=":ro"; line="${line%:ro}" ;;
+            *:rw) line="${line%:rw}" ;;
+        esac
+        src="${line%%:*}"
+        dst=""
+        [[ "$line" == *:* ]] && dst="${line#*:}"
+        src="${src/#\~/$HOME}"
+        [[ "$src" == /* ]] || src="$REPO_DIR/$src"
+        if [[ ! -e "$src" ]]; then
+            warn "mounts : $src introuvable (ignoré)"
+            continue
+        fi
+        [[ -d "$src" ]] && src="$(cd "$src" && pwd)"
+        if [[ -z "$dst" ]]; then
+            if [[ "$src" == / ]]; then
+                warn "mounts : / demande une destination explicite, ex. /:/hote (ignoré)"
+                continue
+            fi
+            dst="/mnt/$(basename "$src")"
+        fi
+        dst="${dst%/}"
+        if [[ "$dst" != /* || "$dst" == *:* ]]; then
+            warn "mounts : destination invalide '$dst' pour $src, chemin absolu attendu (ignoré)"
+            continue
+        fi
+        if [[ ",$mounted," == *",$dst,"* || ",$mounted," == *",$dst:ro,"* ]]; then
+            warn "mounts : $dst déjà utilisé, $src ignoré (donne-lui une destination : $src:/mnt/autre-nom)"
+            continue
+        fi
+        args+=(-v "$src:$dst$mode")
+        mounted="${mounted:+$mounted,}$dst$mode"
+    done < "$MOUNTS_FILE"
+fi
+args+=(-e "CLAUDE_DOCKER_MOUNTS=$mounted")
+
 # Docker de l'hôte (--docker ou CLAUDE_DOCKER_HOST_DOCKER=1, dans l'environnement
 # ou dans .env) : socket monté, réseau de l'hôte. Le projet étant au même
 # chemin, les montages relatifs de docker compose désignent les bons dossiers.
@@ -214,5 +264,49 @@ if [[ -n "${HOST_DOCKER:-}" ]]; then
         )
     fi
 fi
+
+# GPU (--gpu ou CLAUDE_DOCKER_GPU, dans l'environnement ou dans .env) :
+#   all (ou 1)  tous les GPU NVIDIA (pilote + NVIDIA Container Toolkit sur l'hôte)
+#   0,1         ces GPU NVIDIA seulement
+#   dri         /dev/dri (et /dev/kfd) : GPU Intel ou AMD, hôte Linux
+[[ -z "${GPU:-}" ]] && GPU="${CLAUDE_DOCKER_GPU:-}"
+[[ -z "$GPU" && -f "$ENV_FILE" ]] && GPU="$(env_value CLAUDE_DOCKER_GPU)"
+[[ "$GPU" == 0 ]] && GPU=""
+gpu_mode=""
+case "$GPU" in
+    "") ;;
+    dri)
+        if [[ ! -d /dev/dri ]]; then
+            warn "--gpu=dri : /dev/dri absent (hôte Linux avec GPU Intel ou AMD seulement), lancement sans GPU"
+        else
+            args+=(--device /dev/dri)
+            [[ -e /dev/kfd ]] && args+=(--device /dev/kfd)
+            # dev rejoint les groupes propriétaires des périphériques (video, render)
+            for g in $(stat -c %g /dev/dri/* /dev/kfd 2>/dev/null | sort -u); do
+                args+=(--group-add "$g")
+            done
+            gpu_mode=dri
+        fi
+        ;;
+    *)
+        gpus=""
+        case "$GPU" in
+            1|all|nvidia) gpus=all ;;
+            *) [[ "$GPU" =~ ^[0-9]+(,[0-9]+)*$ ]] && gpus="\"device=$GPU\"" ;;
+        esac
+        if [[ -z "$gpus" ]]; then
+            warn "CLAUDE_DOCKER_GPU : valeur inconnue '$GPU' (attendu all, dri ou des numéros de GPU : 0,1), lancement sans GPU"
+        elif [[ "$(uname -s)" == Darwin ]]; then
+            warn "--gpu : Docker sous macOS n'a pas accès au GPU, lancement sans GPU"
+        elif docker run --rm --gpus "$gpus" --entrypoint true "$RUN_IMAGE" >/dev/null 2>&1; then
+            # all : calcul (CUDA, OptiX) et rendu (OpenGL, Vulkan)
+            args+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=all)
+            gpu_mode=nvidia
+        else
+            warn "--gpu : GPU NVIDIA inaccessible (pilote NVIDIA et NVIDIA Container Toolkit installés sur l'hôte ?), lancement sans GPU"
+        fi
+        ;;
+esac
+args+=(-e "CLAUDE_DOCKER_GPU=$gpu_mode")
 
 exec docker run "${args[@]}" "$RUN_IMAGE" bash /etc/claude-code/start.sh "$@"

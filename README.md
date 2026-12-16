@@ -39,6 +39,7 @@ claude-docker --rebuild      # reconstruit l'image sans cache (paquets Debian à
                              # (l'image est aussi reconstruite seule quand le dockerfile change)
 claude-docker --no-sudo      # session sans sudo ni privilèges (voir Outils)
 claude-docker --docker       # Docker et Compose de l'hôte, réseau de l'hôte (voir Docker de l'hôte)
+claude-docker --gpu          # accès au GPU, pour le rendu 3D (voir GPU)
 claude-docker --clean        # supprime les images de paquets de projet (voir Outils)
 echo "résume ce repo" | claude-docker -p    # l'entrée par pipe est transmise
 ```
@@ -89,11 +90,14 @@ fonctionnent) : pour tout avoir, utilise WSL2 avec le script bash.
 | Repos d'agents | ceux de `CLAUDE_AGENTS_REPOS` donnés par un chemin local, montés au même chemin |
 | Secrets | `.env` du repo passé via `--env-file` |
 | Docker de l'hôte | avec `--docker` seulement : socket Docker monté, réseau de l'hôte (voir plus bas) |
+| Dossiers supplémentaires | ceux du fichier `mounts` de ce repo, en `/mnt/<nom>` par défaut (voir Dossiers supplémentaires) |
+| GPU | avec `--gpu` seulement (voir GPU) |
 
 ### Ce que le conteneur protège, et ce qu'il ne protège pas
 
-Pendant la session, Claude ne voit que le dossier courant (et les repos
-d'agents montés) : il ne peut ni lire ni modifier le reste de la machine.
+Pendant la session, Claude ne voit que le dossier courant, les repos
+d'agents montés et les dossiers listés dans `mounts` : il ne peut ni lire ni
+modifier le reste de la machine.
 
 Quatre limites à connaître :
 
@@ -115,7 +119,9 @@ Quatre limites à connaître :
 
 Variables optionnelles : `CLAUDE_DOCKER_IMAGE`, `CLAUDE_DOCKER_CONFIG_VOLUME`,
 `CLAUDE_DOCKER_TOOLS_VOLUME`, `CLAUDE_DOCKER_HOST_DOCKER` et `CLAUDE_DOCKER_SOCKET`
-(voir Docker de l'hôte), `CLAUDE_DOCKER_ENV_FILE` (un autre fichier que
+(voir Docker de l'hôte), `CLAUDE_DOCKER_GPU` (voir GPU),
+`CLAUDE_DOCKER_MOUNTS_FILE` (voir Dossiers supplémentaires),
+`CLAUDE_DOCKER_ENV_FILE` (un autre fichier que
 `.env`).
 
 Au lancement, le script signale sur le terminal les réglages de `.env` qu'il
@@ -217,6 +223,63 @@ ta machine :
   endroit. Utilise WSL2 avec le script bash.
 - Si le socket est introuvable, le script le signale et lance la session
   sans Docker.
+
+## Dossiers supplémentaires
+
+Pour donner à Claude accès à d'autres dossiers de ta machine (modèles 3D,
+textures, données…), liste-les dans le fichier `mounts` de ce repo :
+
+```bash
+cp mounts.template mounts      # ignoré par git
+```
+
+Une entrée par ligne, `source[:destination][:ro]` :
+
+```
+~/Modeles3D                     # → /mnt/Modeles3D
+~/Documents/textures:ro         # → /mnt/textures, lecture seule
+/data/rendus:/rendus            # → /rendus
+```
+
+- **source** : chemin sur ta machine, absolu, `~/…` ou relatif à ce repo.
+  Sous Windows : `C:\Users\moi\Assets`.
+- **destination** : chemin absolu dans le conteneur ; par défaut
+  `/mnt/<nom du dossier>`. Deux sources de même nom demandent une
+  destination explicite pour la seconde.
+- **`:ro`** : lecture seule. Sans, Claude peut modifier et supprimer ce
+  qu'il y a dans le dossier.
+
+Les montages valent pour tous les projets et sont pris en compte au
+lancement suivant. Une source introuvable ou une destination invalide est
+signalée, puis ignorée. Claude connaît la liste des dossiers montés
+(variable `CLAUDE_DOCKER_MOUNTS`). Le fichier est dans ce repo, hors du
+projet : Claude ne peut pas s'ajouter de montage lui-même. `CLAUDE_DOCKER_MOUNTS_FILE`
+(variable de l'hôte) désigne un autre fichier, par exemple une liste propre
+à un projet.
+
+Les chemins ne peuvent pas contenir `:`.
+
+## GPU
+
+`claude-docker --gpu` (ou `CLAUDE_DOCKER_GPU=all` dans `.env`) donne au
+conteneur l'accès au GPU, pour le rendu 3D (Blender Cycles, OptiX, Vulkan,
+OpenGL) ou le calcul (CUDA, PyTorch…).
+
+| Valeur | GPU | Ce qu'il faut sur l'hôte |
+|---|---|---|
+| `--gpu`, `all` ou `1` | tous les GPU NVIDIA | Linux : pilote NVIDIA et [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Windows : Docker Desktop avec WSL2 et un pilote NVIDIA récent |
+| `--gpu=0,1` | ces GPU NVIDIA seulement | idem |
+| `--gpu=dri` | Intel ou AMD (`/dev/dri`, et `/dev/kfd` pour ROCm) | Linux seulement |
+
+- **macOS** : Docker tourne dans une machine virtuelle sans accès au GPU
+  (ni Metal, ni Apple Silicon). L'option est signalée et ignorée ; le rendu
+  se fait sur le processeur.
+- Avant le lancement, le script vérifie que le GPU NVIDIA répond ; sinon il
+  le signale et lance la session sans GPU.
+- Les outils (Blender, bibliothèques Vulkan ou OpenGL…) ne sont pas dans
+  l'image : ajoute-les au projet, par exemple `blender` dans
+  `.claude-docker/packages`, ou laisse Claude les installer.
+- Test depuis le conteneur : `nvidia-smi` (NVIDIA) ou `ls -l /dev/dri`.
 
 ## Clé SSH dédiée à Claude
 
@@ -447,6 +510,7 @@ config/managed/           réglages imposés, hooks et scripts de démarrage
                           (start.sh, agents-sync.sh), montés dans /etc/claude-code
 dockerfile                image Claude Code (Debian + installeur natif)
 .env.template             variables attendues dans .env
+mounts.template           modèle du fichier mounts (dossiers supplémentaires)
 tests/                    tests des scripts (lancés par la CI, .github/workflows/ci.yml)
 scripts/update-versions.sh  met à jour les versions fixées dans le dockerfile
 ```
@@ -457,6 +521,7 @@ scripts/update-versions.sh  met à jour les versions fixées dans le dockerfile
 tests/push-guard.test.sh     # hook de contrôle des push (git, jq)
 tests/git-wrapper.test.sh    # enveloppe de git, lancé dans le conteneur par docker.test.sh
 tests/agents-sync.test.sh    # synchronisation des repos d'agents (git)
+tests/launcher.test.sh       # lanceur : montages, GPU (sans Docker)
 tests/docker.test.sh         # build de l'image et lancement (Docker)
 ```
 
