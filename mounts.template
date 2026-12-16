@@ -1,0 +1,13 @@
+# Dossiers de ta machine à monter dans le conteneur, en plus du projet.
+# Copie ce fichier en `mounts` (ignoré par git) : cp mounts.template mounts
+#
+# Une entrée par ligne :  source[:destination][:ro]
+#   source       chemin sur ta machine : absolu, ~/…, ou relatif à ce repo
+#   destination  chemin dans le conteneur (absolu) ; par défaut /mnt/<nom du dossier>
+#   :ro          lecture seule (sinon lecture et écriture)
+# Pris en compte au lancement suivant. Une source introuvable est signalée et ignorée.
+#
+# ~/Modeles3D                     -> /mnt/Modeles3D
+# ~/Documents/textures:ro         -> /mnt/textures, lecture seule
+# /data/rendus:/rendus            -> /rendus
+# C:\Users\moi\Assets:/mnt/assets (Windows)

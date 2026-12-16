@@ -200,6 +200,15 @@ L'image est minimale. Quand un outil manque :
     lancement y a le même chemin. Ne monte rien d'autre (`~`, `/tmp`…) ;
   - n'utilise pas Docker pour contourner une règle (push, sudo, fichiers
     hors du projet).
+- **Dossiers de l'hôte** : `CLAUDE_DOCKER_MOUNTS` liste (virgules) les
+  dossiers montés en plus du projet ; `:ro` = lecture seule. Ils ne sont pas
+  versionnés comme le projet : n'y supprime ni n'écrase rien sans accord.
+  Pour en ajouter un, l'utilisateur l'inscrit dans le fichier `mounts` de
+  claude-docker et relance.
+- **GPU** : `CLAUDE_DOCKER_GPU` vaut `nvidia` (vérifie avec `nvidia-smi`) ou
+  `dri` (Intel/AMD, `/dev/dri`) si le GPU est accessible, sinon elle est
+  vide : rendu et calcul se font alors sur le processeur. Pour l'activer,
+  l'utilisateur relance avec `claude-docker --gpu` (impossible sous macOS).
 
 ## Git : push
 
